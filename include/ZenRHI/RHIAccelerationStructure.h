@@ -52,6 +52,7 @@ struct RHIAccelerationStructureGeometry
     DataFormat                vertexFormat{DataFormat::eR32G32B32SFloat};
     DataFormat                indexFormat{DataFormat::eR32UInt};
     bool                      opaque{true};
+    bool                      noDuplicateAnyHitInvocation{false};
     RHIAccelerationStructure* pOpacityMicromap{nullptr};
     RHIBuffer*                pOpacityIndexBuffer{nullptr}; // One signed 32-bit micromap index per triangle.
     uint64_t                  opacityIndexOffset{0};

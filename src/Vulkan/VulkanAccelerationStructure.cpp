@@ -77,8 +77,9 @@ struct NativeBuild
             for (const RHIAccelerationStructureGeometry& source : desc.geometries)
             {
                 VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
-                geometry.geometryType                                      = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-                geometry.flags                                             = source.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+                geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+                geometry.flags = (source.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0)
+                               | (source.noDuplicateAnyHitInvocation ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR : 0);
                 VkAccelerationStructureGeometryTrianglesDataKHR& triangles = geometry.geometry.triangles;
                 triangles.sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
                 triangles.vertexFormat = static_cast<VkFormat>(source.vertexFormat);
@@ -335,7 +336,8 @@ bool VulkanAccelerationStructure::IsUpdateCompatible(const RHIAccelerationStruct
             && (next.pOpacityIndexBuffer == nullptr || m_opacityIndexIdentities[i] == next.pOpacityIndexBuffer->GetStableId())
             && prior.opacityIndexOffset == next.opacityIndexOffset && prior.vertexFormat == next.vertexFormat
             && prior.vertexCount == next.vertexCount && prior.indexFormat == next.indexFormat
-            && prior.indexCount == next.indexCount && prior.opaque == next.opaque && prior.indexOffset == next.indexOffset
+            && prior.indexCount == next.indexCount && prior.opaque == next.opaque
+            && prior.noDuplicateAnyHitInvocation == next.noDuplicateAnyHitInvocation && prior.indexOffset == next.indexOffset
             && next.pIndexBuffer != nullptr && m_indexIdentities[i] == next.pIndexBuffer->GetStableId();
     }
     return compatible;

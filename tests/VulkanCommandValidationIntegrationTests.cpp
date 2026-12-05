@@ -26,6 +26,7 @@ struct CommandValidationObserver
         push(buffer, layout, stages, offset, size, data);
     }
     static inline uint32_t                                    sizeQueries;
+    static inline VkGeometryFlagsKHR                          lastGeometryFlags;
     static inline PFN_vkGetAccelerationStructureBuildSizesKHR sizes;
     static VKAPI_ATTR void VKAPI_CALL                         Sizes(VkDevice                                           device,
                                                                     VkAccelerationStructureBuildTypeKHR                type,
@@ -34,6 +35,8 @@ struct CommandValidationObserver
                                                                     VkAccelerationStructureBuildSizesInfoKHR*          result)
     {
         ++sizeQueries;
+        lastGeometryFlags =
+            (info != nullptr && info->geometryCount > 0 && info->pGeometries != nullptr) ? info->pGeometries[0].flags : 0u;
         sizes(device, type, info, counts, result);
     }
 };
@@ -204,4 +207,93 @@ TEST(VulkanCommandValidationIntegrationTest, TLASValidationReusesSizesAndRejects
     instances[0].customIndex = 0;
     ++build.scratchOffset;
     EXPECT_FALSE(native->ValidateBuild(build));
+}
+
+TEST(VulkanCommandValidationIntegrationTest, AccelerationStructureNoDuplicateAnyHitFlagAndUpdateCompatibility)
+{
+    test::VulkanSession session;
+    if (!session.rhi.QueryGPUInfo().rayQuery.IsUsable())
+    {
+        GTEST_SKIP() << "Ray query unsupported";
+    }
+    RHIBufferCreateInfo vertexInfo;
+    vertexInfo.size         = sizeof(float) * 9;
+    vertexInfo.allocateType = RHIBufferAllocateType::eGPU;
+    vertexInfo.usageFlags.SetFlags(RHIBufferUsageFlagBits::eVertexBuffer, RHIBufferUsageFlagBits::eDeviceAddress,
+                                   RHIBufferUsageFlagBits::eAccelerationStructureInput);
+    RHIResourcePtr<RHIBuffer> vertices = RHIResourcePtr<RHIBuffer>::Adopt(session.rhi.CreateBuffer(vertexInfo));
+    ASSERT_TRUE(vertices);
+    RHIBufferCreateInfo indexInfo;
+    indexInfo.size         = sizeof(uint32_t) * 3;
+    indexInfo.allocateType = RHIBufferAllocateType::eGPU;
+    indexInfo.usageFlags.SetFlags(RHIBufferUsageFlagBits::eIndexBuffer, RHIBufferUsageFlagBits::eDeviceAddress,
+                                  RHIBufferUsageFlagBits::eAccelerationStructureInput);
+    RHIResourcePtr<RHIBuffer> indices = RHIResourcePtr<RHIBuffer>::Adopt(session.rhi.CreateBuffer(indexInfo));
+    ASSERT_TRUE(indices);
+
+    RHIAccelerationStructureGeometry geometry;
+    geometry.pVertexBuffer               = vertices.Get();
+    geometry.vertexCount                 = 3;
+    geometry.vertexStride                = sizeof(float) * 3;
+    geometry.pIndexBuffer                = indices.Get();
+    geometry.indexCount                  = 3;
+    geometry.opaque                      = false;
+    geometry.noDuplicateAnyHitInvocation = true;
+
+    RHIAccelerationStructureBuildInfo build;
+    build.description.type                       = RHIAccelerationStructureType::eBottomLevel;
+    build.description.allowUpdate                = true;
+    build.description.geometries                 = MakeVecView(&geometry, size_t(1));
+
+    CommandValidationObserver::sizes             = vkGetAccelerationStructureBuildSizesKHR;
+    CommandValidationObserver::sizeQueries       = 0;
+    CommandValidationObserver::lastGeometryFlags = 0;
+    test::ScopedVulkanCall hook(vkGetAccelerationStructureBuildSizesKHR, CommandValidationObserver::Sizes);
+
+    const RHIAccelerationStructureBuildSizes sizes = session.rhi.GetAccelerationStructureBuildSizes(build.description);
+    ASSERT_TRUE(sizes.IsValid());
+    EXPECT_EQ(CommandValidationObserver::lastGeometryFlags & VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR,
+              VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR);
+    EXPECT_EQ(CommandValidationObserver::lastGeometryFlags & VK_GEOMETRY_OPAQUE_BIT_KHR, 0u);
+
+    RHIAccelerationStructureCreateInfo blasInfo;
+    blasInfo.type = RHIAccelerationStructureType::eBottomLevel;
+    blasInfo.size = sizes.storageSize;
+    RHIResourcePtr<RHIAccelerationStructure> blas =
+        RHIResourcePtr<RHIAccelerationStructure>::Adopt(session.rhi.CreateAccelerationStructure(blasInfo));
+    ASSERT_TRUE(blas);
+
+    const uint64_t      alignment = session.rhi.QueryGPUInfo().rayQuery.scratchAlignment;
+    RHIBufferCreateInfo scratchInfo;
+    scratchInfo.size         = std::max(sizes.buildScratchSize, sizes.updateScratchSize) + alignment;
+    scratchInfo.allocateType = RHIBufferAllocateType::eGPU;
+    scratchInfo.usageFlags.SetFlags(RHIBufferUsageFlagBits::eStorageBuffer, RHIBufferUsageFlagBits::eDeviceAddress);
+    RHIResourcePtr<RHIBuffer> scratch = RHIResourcePtr<RHIBuffer>::Adopt(session.rhi.CreateBuffer(scratchInfo));
+    ASSERT_TRUE(scratch);
+
+    build.pDestination                  = blas.Get();
+    build.pScratchBuffer                = scratch.Get();
+    build.scratchOffset                 = (alignment - scratch->GetDeviceAddress() % alignment) % alignment;
+    VulkanAccelerationStructure* native = static_cast<VulkanAccelerationStructure*>(blas.Get());
+    EXPECT_TRUE(native->ValidateBuild(build));
+
+    // Commit a matching build shape through IsUpdateCompatible, then flip noDuplicateAnyHitInvocation.
+    VulkanCommandListContext context(RHICommandContextType::eGraphics, session.rhi.GetDevice());
+    context.RHIBuildAccelerationStructure(build);
+    EXPECT_FALSE(context.GetRecordingError().IsFailure());
+    context.RHIDiscardRecording();
+
+    build.pSource = blas.Get();
+    EXPECT_TRUE(native->ValidateBuild(build));
+
+    geometry.noDuplicateAnyHitInvocation = false;
+    EXPECT_FALSE(native->ValidateBuild(build));
+
+    // Opaque non-deduplicated geometry clears NO_DUPLICATE_ANY_HIT_INVOCATION and sets OPAQUE.
+    geometry.opaque                                      = true;
+    build.pSource                                        = nullptr;
+    const RHIAccelerationStructureBuildSizes opaqueSizes = session.rhi.GetAccelerationStructureBuildSizes(build.description);
+    ASSERT_TRUE(opaqueSizes.IsValid());
+    EXPECT_EQ(CommandValidationObserver::lastGeometryFlags & VK_GEOMETRY_OPAQUE_BIT_KHR, VK_GEOMETRY_OPAQUE_BIT_KHR);
+    EXPECT_EQ(CommandValidationObserver::lastGeometryFlags & VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR, 0u);
 }
