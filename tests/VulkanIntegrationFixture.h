@@ -17,6 +17,11 @@ struct VulkanRHITestAccess
         return previous;
     }
 
+    static VulkanMemoryAllocator* GetMemoryAllocator(VulkanRHI& rhi)
+    {
+        return rhi.m_pMemoryAllocator;
+    }
+
     // Tests that build extra devices or managers on a live session vary the options those objects read.
     static RHIDeviceDesc& DeviceDesc(VulkanRHI& rhi)
     {

@@ -354,13 +354,29 @@ TEST(RHIThreadTest, WindowsInvokeServicesSentMessagesAndPreservesPostedMessages)
     EXPECT_EQ(window.deliveredCount, 1u) << "Win32 error " << window.lastError;
 
     // RHI waits must not consume the application's events or exit request.
-    MSG message{};
-    EXPECT_TRUE(PeekMessageW(&message, window.handle, postedMessage, postedMessage, PM_REMOVE));
-    EXPECT_EQ(message.message, postedMessage);
-    EXPECT_EQ(message.wParam, WPARAM(71));
-    EXPECT_TRUE(PeekMessageW(&message, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE));
-    EXPECT_EQ(message.message, UINT(WM_QUIT));
-    EXPECT_EQ(message.wParam, WPARAM(19));
+    // Drain unrelated OS-posted messages (e.g. DWM notifications) so Win32 synthesizes WM_QUIT.
+    MSG    message{};
+    bool   foundPosted = false;
+    bool   foundQuit   = false;
+    WPARAM postedParam = 0;
+    WPARAM quitParam   = 0;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+    {
+        if (message.hwnd == window.handle && message.message == postedMessage)
+        {
+            foundPosted = true;
+            postedParam = message.wParam;
+        }
+        else if (message.message == UINT(WM_QUIT))
+        {
+            foundQuit = true;
+            quitParam = message.wParam;
+        }
+    }
+    EXPECT_TRUE(foundPosted);
+    EXPECT_EQ(postedParam, WPARAM(71));
+    EXPECT_TRUE(foundQuit);
+    EXPECT_EQ(quitParam, WPARAM(19));
 }
 
 TEST(RHIThreadTest, WindowsFullQueueServicesSentMessagesBeforeAcceptingMoreWork)

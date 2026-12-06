@@ -54,6 +54,11 @@ public:
 
     void FreeBuffer(VkBuffer buffer, const VulkanMemoryAllocation& memAlloc);
 
+    VmaAllocator GetVmaAllocator() const
+    {
+        return m_vmaAllocator;
+    }
+
 private:
     VulkanRHI* m_pRHI{nullptr};
 

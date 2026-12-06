@@ -119,6 +119,7 @@ add_executable(ZenRHIVulkanIntegrationTests
     VulkanAliasedQueueIntegrationTests.cpp
     VulkanAsyncComputeIntegrationTests.cpp
     VulkanUploadIntegrationTests.cpp
+    VulkanMemoryAndFormatTests.cpp
     VulkanTestMain.cpp)
 if(WIN32)
     target_sources(ZenRHIVulkanIntegrationTests PRIVATE NativeTestWindowWin32.cpp)
@@ -132,7 +133,7 @@ foreach(target IN ITEMS ZenRHIVulkanTests ZenRHIVulkanIntegrationTests)
     add_test(NAME ${target} COMMAND ${target})
 endforeach()
 set_tests_properties(ZenRHICoreTests ZenRHIVulkanTests PROPERTIES LABELS unit)
-set_tests_properties(ZenRHIVulkanIntegrationTests PROPERTIES LABELS "vulkan;integration" TIMEOUT 300)
+set_tests_properties(ZenRHIVulkanIntegrationTests PROPERTIES LABELS "vulkan;integration;gpu" TIMEOUT 300)
 
 option(ZENRHI_RUN_INSTALLED_TESTS "Execute the relocated SDK programs on a native desktop" OFF)
 if(ZENRHI_INSTALL AND ZenFoundation_DIR)

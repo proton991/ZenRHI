@@ -40,11 +40,11 @@ struct RHISubmissionStateTestAccess
 
 } // namespace zen
 
-namespace
+namespace zen::test::fake
 {
 using namespace zen;
-std::unordered_set<uint64_t>                    destroyed;
-std::unordered_map<NameID, RHIShaderCreateInfo> reflectedShaderInfos;
+inline std::unordered_set<uint64_t>                    destroyed;
+inline std::unordered_map<NameID, RHIShaderCreateInfo> reflectedShaderInfos;
 
 class TestBuffer : public RHIBuffer
 {
@@ -1602,7 +1602,7 @@ struct ArenaDataCommand : RHICommand
     uint32_t&      destructions;
 };
 
-void RecordArenaData(RHICommandList& commands, uint8_t value, uint32_t& destructions)
+inline void RecordArenaData(RHICommandList& commands, uint8_t value, uint32_t& destructions)
 {
     for (uint32_t size : {1024u, 70u * 1024u, 256u * 1024u})
     {
@@ -1769,7 +1769,7 @@ private:
 };
 
 // Runs on RHI while the window thread waits, past the point where Windows ghosts hung windows.
-bool IsHungAfterTimeout(HWND window)
+inline bool IsHungAfterTimeout(HWND window)
 {
     UINT timeoutMs = 5000;
     SystemParametersInfoW(SPI_GETHUNGAPPTIMEOUT, 0, &timeoutMs, 0);
@@ -1777,12 +1777,12 @@ bool IsHungAfterTimeout(HWND window)
     return IsHungAppWindow(window) != FALSE;
 }
 
-void SleepDuringWait()
+inline void SleepDuringWait()
 {
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 }
 
-uint64_t GetCurrentThreadCPUTime100ns()
+inline uint64_t GetCurrentThreadCPUTime100ns()
 {
     FILETIME creation{};
     FILETIME exit{};
@@ -1793,11 +1793,8 @@ uint64_t GetCurrentThreadCPUTime100ns()
          + ((uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime);
 }
 #endif
-} // namespace
 
-namespace
-{
-void ExpectPoint(const RHISubmissionPoint& point, RHICommandContextType queue, uint64_t serial)
+inline void ExpectPoint(const RHISubmissionPoint& point, RHICommandContextType queue, uint64_t serial)
 {
     RHISubmissionDependency resolved;
     ASSERT_EQ(point.Resolve(resolved), RHISubmissionPointStatus::eAccepted);
@@ -1805,18 +1802,11 @@ void ExpectPoint(const RHISubmissionPoint& point, RHICommandContextType queue, u
     EXPECT_EQ(resolved.serial, serial);
 }
 
-} // namespace
-
-namespace
-{
-RHIQueueCapabilities DistinctComputeQueues()
+inline RHIQueueCapabilities DistinctComputeQueues()
 {
     return {true, true, {0, 1, 2}};
 }
-} // namespace
 
-namespace
-{
 struct TestOwnedSchedule
 {
     HeapVector<RHICommandListPtr>   lists;
@@ -1839,4 +1829,6 @@ struct TestOwnedSchedule
     }
 };
 
-} // namespace
+} // namespace zen::test::fake
+
+using namespace zen::test::fake;
