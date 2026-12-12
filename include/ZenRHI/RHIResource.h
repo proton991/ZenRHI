@@ -760,7 +760,7 @@ public:
     // name. Nonempty names must identify one set/binding across the shader group.
     const RHIShaderResourceDescriptor* GetSRDByName(std::string_view glslName) const
     {
-        const HashMap<NameID, const RHIShaderResourceDescriptor*>::const_iterator found = m_namedSRDLut.find(glslName);
+        const auto found = m_namedSRDLut.find(glslName);
         return found != m_namedSRDLut.end() ? found->second : nullptr;
     }
 
@@ -800,8 +800,9 @@ protected:
     HashMap<uint32_t, RHIShaderSpecializationValue>                  m_specializationConstants;
     RHIShaderResourceDescriptorTable                                 m_SRDTable;
     SmallVector<uint32_t, ToUnderlying(RHIShaderResourceType::eMax)> m_SRDCount;
-    HashMap<NameID, const RHIShaderResourceDescriptor*>              m_namedSRDLut;
-    NameID                                                           m_name;
+    // Keys and descriptor pointers borrow the finalized m_SRDTable. Keep names and entries stable after indexing.
+    HashMap<std::string_view, const RHIShaderResourceDescriptor*> m_namedSRDLut;
+    NameID                                                        m_name;
 };
 
 struct RHIRenderingLayout

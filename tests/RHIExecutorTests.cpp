@@ -1162,6 +1162,14 @@ TEST(RHIPresentModeTest, ParsesConfigurationNames)
 
 TEST_F(RHIExecutorTest, ParameterSnapshotsPreserveOffsetsArrayMetadataAndBindlessResources)
 {
+    const RHIResourcePtr<RHIShader> shader = RHIResourcePtr<RHIShader>::Adopt(executor->CreateShader({}));
+    ASSERT_TRUE(shader);
+    constexpr std::string_view         binding    = "uTextureArray[17]";
+    const RHIShaderResourceDescriptor* descriptor = shader->GetSRDByName(binding.substr(0, binding.find('[')));
+    ASSERT_NE(descriptor, nullptr);
+    EXPECT_EQ(descriptor, shader->GetSRDByName(NameID("uTextureArray")));
+    EXPECT_EQ(shader->GetSRDByName(binding), nullptr);
+
     RHITextureCreateInfo textureInfo{};
     textureInfo.format = DataFormat::eR8G8B8A8UNORM;
     textureInfo.type   = RHITextureType::e2D;
@@ -1191,13 +1199,11 @@ TEST_F(RHIExecutorTest, ParameterSnapshotsPreserveOffsetsArrayMetadataAndBindles
 
     source.AddValueParam(value, uint8_t(0xEF));
 
-    RHIShaderResourceDescriptor resource{};
+    RHIShaderResourceDescriptor resource = *descriptor;
 
-    resource.set     = 3;
+    resource.set                         = 3;
 
-    resource.binding = 6;
-
-    resource.type    = RHIShaderResourceType::eSamplerWithTexture;
+    resource.binding                     = 6;
 
     source.AddResourceParam(resource, texture->GetDefaultView(), sampler, 17);
 
