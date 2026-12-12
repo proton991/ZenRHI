@@ -130,6 +130,32 @@ private:
     RHIDeviceRuntimePtr                m_runtime; // Its worker activity feeds the stall report.
 };
 
+struct RHIPipelineJob;
+
+// One consumer owns the ticket. Take, cancel or destroy it before executor shutdown.
+class RHIPipelineTicket
+{
+public:
+    RHIPipelineTicket();
+    ~RHIPipelineTicket();
+    RHIPipelineTicket(RHIPipelineTicket&& other) noexcept;
+    RHIPipelineTicket& operator=(RHIPipelineTicket&& other) noexcept;
+
+    bool IsValid() const;
+    bool IsReady() const;
+
+    // Poll by default. A wait targets only this CPU job. The worker never waits for itself.
+    // Incomplete keeps the ticket. A terminal result consumes it and only success replaces output.
+    RHIWaitResult Take(RHIResourcePtr<RHIPipeline>& output, bool wait = false);
+
+    // Abandon immediately. Work already in the driver can finish, but its result is discarded.
+    void Cancel();
+
+private:
+    friend class RHICommandListExecutor;
+    RefCountPtr<RHIPipelineJob> m_job;
+};
+
 struct RHICommandBatch;
 
 struct RHIThreadMetrics
@@ -270,6 +296,14 @@ public:
 
     RHIPipeline* CreatePipeline(const RHIGfxPipelineCreateInfo& info) override;
 
+    // Render owner only. Copy the recipe and try the bounded worker queue without waiting
+    // for space. Inline mode completes on this call. Rejection leaves the ticket unchanged.
+    RHIJobAdmissionResult TryCreatePipeline(const RHIComputePipelineCreateInfo& info, RHIPipelineTicket& ticket);
+    RHIJobAdmissionResult TryCreatePipeline(const RHIRayTracingPipelineCreateInfo& info, RHIPipelineTicket& ticket);
+    RHIJobAdmissionResult TryCreatePipeline(const RHIGfxPipelineCreateInfo&                      info,
+                                            RHIPipelineTicket&                                   ticket,
+                                            std::span<const RHIShaderCreateInfo::Specialization> constants = {});
+
     RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes) override;
 
     RHISampler* CreateSampler(const RHISamplerCreateInfo& info) override;
@@ -302,6 +336,12 @@ public:
     RHITextureCopyCapabilities GetTextureCopyCapabilities(DataFormat format) const override;
 
 private:
+    friend struct RHIPipelineJob;
+    template <class Info>
+    RHIJobAdmissionResult QueuePipeline(const Info&                                          info,
+                                        RHIPipelineTicket&                                   ticket,
+                                        std::span<const RHIShaderCreateInfo::Specialization> constants = {});
+
     RHISubmissionTicket QueueBatch(std::span<const RHISubmissionGroup> groups,
                                    RHIViewport*                        viewport,
                                    RHISubmissionStatePtr               state,

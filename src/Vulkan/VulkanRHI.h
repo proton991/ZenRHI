@@ -298,6 +298,11 @@ protected:
 private:
     friend struct VulkanRHITestAccess;
 
+    RHIResult<RHIShader*>   CreateShaderChecked(const RHIShaderCreateInfo& info) final;
+    RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIComputePipelineCreateInfo& info) final;
+    RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIRayTracingPipelineCreateInfo& info) final;
+    RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIGfxPipelineCreateInfo& info) final;
+
     RHIDeviceDesc              m_desc;
     RHIDeviceRuntimePtr        m_runtime{MakeRefCountPtr<RHIDeviceRuntime>()};
     RHIExecutionCounterStorage m_executionCounters;

@@ -321,6 +321,37 @@ protected:
     }
 
 private:
+    friend struct RHIPipelineJob;
+
+    // Backends with checked factories preserve their original error for a ticket.
+    // Older backends can continue implementing just the pointer-returning factories.
+    template <class T> RHIResult<T*> CheckedResource(T* resource, const char* operation) const
+    {
+        return resource ? RHIResult<T*>(resource)
+                        : RHIResult<T*>(RHIErrorOr(GetTerminalError(),
+                                                   MakeRHIError(RHIErrorCode::eBackendFailure, operation, __FILE__, __LINE__)));
+    }
+
+    virtual RHIResult<RHIShader*> CreateShaderChecked(const RHIShaderCreateInfo& info)
+    {
+        return CheckedResource(CreateShader(info), "CreateShader");
+    }
+
+    virtual RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIComputePipelineCreateInfo& info)
+    {
+        return CheckedResource(CreatePipeline(info), "CreateComputePipeline");
+    }
+
+    virtual RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIRayTracingPipelineCreateInfo& info)
+    {
+        return CheckedResource(CreatePipeline(info), "CreateRayTracingPipeline");
+    }
+
+    virtual RHIResult<RHIPipeline*> CreatePipelineChecked(const RHIGfxPipelineCreateInfo& info)
+    {
+        return CheckedResource(CreatePipeline(info), "CreateGraphicsPipeline");
+    }
+
     // Destroy* releases one reference. Final destruction runs on the RHI thread after earlier queued work.
     static void ReleaseResource(RHIResource* pResource)
     {

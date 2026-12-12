@@ -34,20 +34,35 @@ static bool EnablePipelineStatistics(VulkanRHI& rhi, NameID shader)
 
 RHIPipeline* VulkanRHI::CreatePipeline(const RHIRayTracingPipelineCreateInfo& createInfo)
 {
-    RHIWorkerTimer timer(RHIWorkerTime::ePipeline);
-    return AreSubmissionsBlocked() ? nullptr : VulkanPipeline::CreateObject(this, createInfo).GetValueOr(nullptr);
+    return CreatePipelineChecked(createInfo).GetValueOr(nullptr);
 }
 
 RHIPipeline* VulkanRHI::CreatePipeline(const RHIComputePipelineCreateInfo& createInfo)
 {
-    RHIWorkerTimer timer(RHIWorkerTime::ePipeline);
-    return AreSubmissionsBlocked() ? nullptr : VulkanPipeline::CreateObject(this, createInfo).GetValueOr(nullptr);
+    return CreatePipelineChecked(createInfo).GetValueOr(nullptr);
 }
 
 RHIPipeline* VulkanRHI::CreatePipeline(const RHIGfxPipelineCreateInfo& createInfo)
 {
+    return CreatePipelineChecked(createInfo).GetValueOr(nullptr);
+}
+
+RHIResult<RHIPipeline*> VulkanRHI::CreatePipelineChecked(const RHIRayTracingPipelineCreateInfo& info)
+{
     RHIWorkerTimer timer(RHIWorkerTime::ePipeline);
-    return AreSubmissionsBlocked() ? nullptr : VulkanPipeline::CreateObject(this, createInfo).GetValueOr(nullptr);
+    return CreateVulkanResource<RHIPipeline, VulkanPipeline>(*this, info);
+}
+
+RHIResult<RHIPipeline*> VulkanRHI::CreatePipelineChecked(const RHIComputePipelineCreateInfo& info)
+{
+    RHIWorkerTimer timer(RHIWorkerTime::ePipeline);
+    return CreateVulkanResource<RHIPipeline, VulkanPipeline>(*this, info);
+}
+
+RHIResult<RHIPipeline*> VulkanRHI::CreatePipelineChecked(const RHIGfxPipelineCreateInfo& info)
+{
+    RHIWorkerTimer timer(RHIWorkerTime::ePipeline);
+    return CreateVulkanResource<RHIPipeline, VulkanPipeline>(*this, info);
 }
 
 static VkPipelineColorBlendAttachmentState MakeColorBlendAttachment(const RHIGfxPipelineColorBlendState& state, uint32_t index)
@@ -80,6 +95,7 @@ static bool ValidateGraphicsPipeline(VulkanRHI& rhi, const RHIGfxPipelineCreateI
 
     bool valid = createInfo.pShader != nullptr && createInfo.pShader->GetResourceType() == RHIResourceType::eShader
               && layout != nullptr && layout->numColorRenderTargets <= MAX_NUM_COLOR_ATTACHMENTS
+              && layout->numColorRenderTargets <= rhi.QueryGPUInfo().maxColorAttachments
               && createInfo.states.primitiveType != RHIDrawPrimitiveType::ePatchList;
 
     if (valid)

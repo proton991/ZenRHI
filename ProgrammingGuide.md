@@ -16,6 +16,16 @@ Read `QueryGPUInfo()` and `GetQueueCapabilities()` before using optional functio
 
 Begin the frame on the executor. Obtain a context for the required queue, then transfer it to `RHICommandList::Create`. Bind the pipeline, set its reflected resources and record work. Describe producer and consumer memory access with transitions. Command lists retain recorded resources. Each recording has one owner at a time.
 
+## Prepare a pipeline ahead of use
+
+Pass a compute, graphics or ray-tracing description and an empty `RHIPipelineTicket` to `executor.TryCreatePipeline`. Graphics requests also accept a span of specialization overrides. Use shaders, textures and views belonging to that executor. Admission copies the description, including the layout, overrides and ray groups, and retains the shader and active attachments. The caller can then release its input references. A rejected request leaves the ticket unchanged. Retry `eQueueFull` later and inspect the error on a failed admission.
+
+Threaded mode queues creation on the same bounded FIFO worker as frame submissions and pipeline cache snapshots. Schedule preparation before latency-sensitive work since a running driver call can delay later submissions. Inline mode finishes during admission. Neither mode submits GPU work for creation.
+
+Call `ticket.Take(output)` to poll. `eIncomplete` keeps the ticket and output intact. A terminal result consumes the ticket, transferring the owning `RHIResourcePtr<RHIPipeline>` on success or returning the creation error without replacing output on failure. `Take(output, true)` waits for this CPU job only. On the worker it returns `eIncomplete` if pending. An empty ticket fails with `eInvalidArgument`.
+
+Cancel or destroy a ticket to skip queued work and discard any result already being created. Consume or abandon all tickets before executor shutdown. Once transferred, a pipeline has the same recording and GPU lifetime requirements as a synchronous factory result.
+
 ## Submit, present and retire
 
 For a window, create a viewport on its owner and pass it to `SubmitFrame`. For offscreen work, pass a null viewport. Keep the returned ticket alive while reading its result. A successful ticket establishes native submission. Inspect the accepted queue serials and use checked completion waits before reading back GPU output. Grouped submissions express dependencies with a queue and an earlier submission point. The executor reports accepted prefixes if a later group fails.
@@ -33,6 +43,8 @@ The table gives the supported caller for each operation family. Overloads share 
 | Executor `BeginFrame`, `EndFrame`, `BeginGPUFrameTiming`, `EndGPUFrameTiming`, `GetCommandContext` | Render owner. Hand each context to a single recording owner. |
 | Executor `SubmitFrame` (both overloads), `SubmitGroups`, `SubmitQueuedGroups`, `SubmitCommandLists`, `GetLastSubmissionError`, `FlushAllGPUCommands`, `FlushRHIThread` | Render owner, ordered with frame boundaries and presentation. Finish recording before handoff. |
 | Executor `CreateBuffer`, `CreateTexture`, `CreateTextureView`, `CreateSampler`, `CreateShader`, `CreatePipeline` (all overloads), `CreateAccelerationStructure`, `SnapshotPipelineCache` | Render owner in either mode. Factories and snapshots may wait for the worker. |
+| Executor `TryCreatePipeline` | Render owner. Never waits for queue capacity. |
+| `RHIPipelineTicket` methods | Single owner. Transfer by move and serialize access to a ticket. |
 | `GetBufferAllocationSize`, `GetAccelerationStructureBuildSizes`, `GetTextureCopyCapabilities`, `GetSupportedDepthFormat` | Render owner through the executor. |
 | `RegisterBindlessResource`, `UnregisterBindlessResource`, `IsBindlessResourceRegistered`, `CollectRetiredBindlessResources`, `ResetBindlessResources` | Render owner through the executor. Stop publishing a slot before unregistering. A heap reset requires a drained boundary. |
 | `PollGPUProgress`, `QueryLastCompletedSerial`, `QueryCompletedSerials`, `WaitForCompletion`, `WaitDeviceIdle`, `ReleaseWhenComplete` | Render owner. Queries on an inline executor can call the driver. |

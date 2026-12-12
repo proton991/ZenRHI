@@ -191,8 +191,13 @@ bool ShaderLayoutFitsLimits(const RHIShaderGroupInfo&                           
 
 RHIShader* VulkanRHI::CreateShader(const RHIShaderCreateInfo& createInfo)
 {
+    return CreateShaderChecked(createInfo).GetValueOr(nullptr);
+}
+
+RHIResult<RHIShader*> VulkanRHI::CreateShaderChecked(const RHIShaderCreateInfo& info)
+{
     RHIWorkerTimer timer(RHIWorkerTime::eResource);
-    return AreSubmissionsBlocked() ? nullptr : VulkanShader::CreateObject(this, createInfo).GetValueOr(nullptr);
+    return CreateVulkanResource<RHIShader, VulkanShader>(*this, info);
 }
 
 RHIResult<VulkanShader*> VulkanShader::CreateObject(VulkanRHI* pRHI, const RHIShaderCreateInfo& createInfo)

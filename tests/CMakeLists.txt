@@ -10,7 +10,7 @@ if(NOT TARGET GTest::gtest_main)
     endif()
 endif()
 add_executable(ZenRHICoreTests RHIThreadTests.cpp RHIGPUTimingTests.cpp RHIGPUFrameTimingTests.cpp
-    RHIExecutorTests.cpp)
+    RHIExecutorTests.cpp RHIPipelineTicketTests.cpp)
 target_link_libraries(ZenRHICoreTests PRIVATE ZenRHI::TestSupport GTest::gtest_main)
 # Recording tests inspect private command storage.
 target_include_directories(ZenRHICoreTests PRIVATE "${ZenRHI_SOURCE_DIR}/src")

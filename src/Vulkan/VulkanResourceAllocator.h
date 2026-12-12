@@ -68,4 +68,16 @@ template <typename T> RHIResult<T*> RejectDescription(const char* rule, const ch
 {
     return RHIResult<T*>(MakeRHIError(RHIErrorCode::eInvalidArgument, rule, source, line));
 }
+
+// Keep the checked factory's first failure when returning through the portable interface.
+template <class Resource, class Native, class Info> RHIResult<Resource*> CreateVulkanResource(VulkanRHI& rhi, const Info& info)
+{
+    const RHIResult<Native*> result =
+        rhi.AreSubmissionsBlocked()
+            ? RHIResult<Native*>(
+                  RHIErrorOr(rhi.GetTerminalError(),
+                             MakeRHIError(RHIErrorCode::eBackendFailure, "Vulkan creation blocked", __FILE__, __LINE__)))
+            : Native::CreateObject(&rhi, info);
+    return result ? RHIResult<Resource*>(result.GetValueOr(nullptr)) : RHIResult<Resource*>(result.GetError());
+}
 } // namespace zen

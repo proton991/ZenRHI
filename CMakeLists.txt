@@ -35,6 +35,7 @@ add_library(ZenRHICore STATIC
     src/Core/RHICommandListExecutor.cpp
     src/Core/RHIGPUFrameTiming.cpp
     src/Core/RHIGlobals.cpp
+    src/Core/RHIPipelineTicket.cpp
     src/Core/RHIRayTracing.cpp
     src/Core/RHIResource.cpp
     src/Core/RHIShaderUtil.cpp
