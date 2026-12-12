@@ -697,6 +697,11 @@ public:
         return m_name;
     }
 
+    RHIFlags<RHIShaderStageFlagBits> GetStageFlags() const
+    {
+        return m_shaderStageFlags;
+    }
+
     RHIShaderCreateInfo GetCreateInfo() const
     {
         RHIShaderCreateInfo info{};

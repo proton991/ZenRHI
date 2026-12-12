@@ -1,4 +1,5 @@
 #include "ZenRHI/TestSupport/FakeRHI.h"
+#include "ZenRHI/TestSupport/RHIMessageWindow.h"
 #include "ZenRHI/RHIDeviceDesc.h"
 #include "Core/RHICommands.h"
 using namespace zen;
@@ -7,7 +8,8 @@ TEST(RHIQueueCapabilitiesTest, ExecutorCachesNativeSharingWithoutBackendQueriesI
 {
     for (RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
     {
-        TestRHI* backend                     = ZEN_NEW() TestRHI();
+        DestructionLog log;
+        TestRHI*       backend               = ZEN_NEW() TestRHI(log);
         backend->submissionQueueCapabilities = {true, true, {0, 1, 1}};
         {
             RHICommandListExecutor executor(backend, mode);
@@ -33,7 +35,8 @@ TEST(RHIQueueCapabilitiesTest, ExecutorCachesNativeSharingWithoutBackendQueriesI
 
 TEST(RHICommandListTest, DetachedStorageReusesAllArenaBlocksWithoutAllocating)
 {
-    TestRHI backend;
+    DestructionLog log;
+    TestRHI        backend(log);
 
     uint32_t          destructions = 0;
     RHICommandList    commands;
@@ -340,6 +343,76 @@ TEST_F(RHIExecutorTest, ProgressPollRetriesAfterQueueSaturationWithoutBlocking)
 }
 
 #if defined(ZEN_WIN32)
+namespace
+{
+class RHIGatedWindowMessage
+{
+public:
+    RHIGatedWindowMessage(RHIThread& thread, RHIMessageWindow& window) :
+        m_thread(thread), m_window(window), m_release(m_open.get_future().share())
+    {
+        entered = m_entered.get_future();
+    }
+
+    ~RHIGatedWindowMessage()
+    {
+        Open();
+        m_thread.Stop();
+    }
+
+    void Run()
+    {
+        m_entered.set_value();
+        m_release.wait();
+        m_window.Send();
+    }
+
+    void Open()
+    {
+        if (!m_opened)
+        {
+            m_opened = true;
+            m_open.set_value();
+        }
+    }
+
+    std::future<void> entered;
+
+private:
+    RHIThread&               m_thread;
+    RHIMessageWindow&        m_window;
+    std::promise<void>       m_entered;
+    std::promise<void>       m_open;
+    std::shared_future<void> m_release;
+    bool                     m_opened{false};
+};
+
+// Runs on RHI while the window thread waits, past the point where Windows ghosts hung windows.
+inline bool IsHungAfterTimeout(HWND window)
+{
+    UINT timeoutMs = 5000;
+    SystemParametersInfoW(SPI_GETHUNGAPPTIMEOUT, 0, &timeoutMs, 0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs + 500));
+    return IsHungAppWindow(window) != FALSE;
+}
+
+inline void SleepDuringWait()
+{
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+}
+
+inline uint64_t GetCurrentThreadCPUTime100ns()
+{
+    FILETIME creation{};
+    FILETIME exit{};
+    FILETIME kernel{};
+    FILETIME user{};
+    GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user);
+    return ((uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime)
+         + ((uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime);
+}
+} // namespace
+
 TEST(RHIThreadTest, WindowsInvokeServicesSentMessagesAndPreservesPostedMessages)
 {
     RHIMessageWindow window;
@@ -483,7 +556,8 @@ private:
 // Starts and destroys an executor over a fake backend. The returned runtime has closed cleanup admission.
 RHIDeviceRuntimePtr RetireExecutor(RHIExecutionMode mode)
 {
-    RHICommandListExecutor* executor = ZEN_NEW() RHICommandListExecutor(ZEN_NEW() TestRHI(), mode);
+    DestructionLog          log;
+    RHICommandListExecutor* executor = ZEN_NEW() RHICommandListExecutor(ZEN_NEW() TestRHI(log), mode);
     RHIDeviceRuntimePtr     runtime(&executor->GetRuntime());
 
     executor->Destroy();
@@ -544,7 +618,8 @@ TEST_P(RHILateReleaseTest, NonStrictReleaseAfterExecutorDestructionIsLoggedAndLe
     EXPECT_NE(message.find("Resource released after RHI cleanup admission closed"), std::string::npos);
 
     // Another backend has its own open admission, and its unstarted worker releases inline.
-    TestRHI              backend;
+    DestructionLog       log;
+    TestRHI              backend(log);
     LateReleaseResource* current = backend.Bind(ZEN_NEW() LateReleaseResource());
 
     EXPECT_EQ(current->ReleaseReference(), 0u);
@@ -835,9 +910,13 @@ TEST_F(RHIExecutorTest, MissingPresentationListDeclinesSynchronousFrameAndAllows
 class FailingTranslationRHI : public TestRHI
 {
 public:
-    RHISubmissionResult SubmitCommandLists(std::span<RHICommandList*>) override
+    using TestRHI::TestRHI;
+
+    bool reject{true};
+
+    RHISubmissionResult SubmitCommandLists(std::span<RHICommandList*> lists) override
     {
-        return RHISubmissionResult::eRejected;
+        return reject ? RHISubmissionResult::eRejected : TestRHI::SubmitCommandLists(lists);
     }
 
     RHIError GetLastSubmissionError() const override
@@ -846,11 +925,33 @@ public:
     }
 };
 
+TEST(RHIThreadProductionTest, DirectRejectionPreservesCauseUntilSuccessfulRetry)
+{
+    for (RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
+    {
+        DestructionLog         log;
+        FailingTranslationRHI* backend = ZEN_NEW() FailingTranslationRHI(log);
+        RHICommandListExecutor executor(backend, mode);
+        EXPECT_EQ(executor.FlushAllGPUCommands(), RHISubmissionResult::eRejected);
+        const RHIError error = executor.GetLastSubmissionError();
+        EXPECT_EQ(error.code, RHIErrorCode::eOutOfDeviceMemory);
+        EXPECT_EQ(error.nativeCode, -2);
+        EXPECT_STREQ(error.operation, "injected vkEndCommandBuffer");
+        EXPECT_FALSE(executor.GetTerminalError().IsFailure());
+
+        backend->reject = false;
+        EXPECT_EQ(executor.FlushAllGPUCommands(), RHISubmissionResult::eSuccess);
+        EXPECT_FALSE(executor.GetLastSubmissionError().IsFailure());
+        executor.Destroy();
+    }
+}
+
 TEST(RHIThreadProductionTest, FrameTicketPreservesFinalizationCauseAndBlocksNewResources)
 {
     for (RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
     {
-        RHICommandListExecutor executor(ZEN_NEW() FailingTranslationRHI(), mode);
+        DestructionLog         log;
+        RHICommandListExecutor executor(ZEN_NEW() FailingTranslationRHI(log), mode);
 
         RHICommandListPtr commands(RHICommandList::Create(executor.GetCommandContext(RHICommandContextType::eGraphics)));
 
@@ -888,7 +989,8 @@ TEST(RHIThreadProductionTest, FailedWorkerCompletesQueuedFrameTiming)
 {
     for (RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
     {
-        RHICommandListExecutor executor(ZEN_NEW() TestRHI(), mode);
+        DestructionLog         log;
+        RHICommandListExecutor executor(ZEN_NEW() TestRHI(log), mode);
         RHIGPUFrameTimingPtr   timing = MakeShared<RHIGPUFrameTiming, MultiThreadCounter>();
 
         executor.GetRuntime().thread.Dispatch([&executor] {

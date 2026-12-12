@@ -255,26 +255,22 @@ protected:
 
     VkDescriptorSet Resolve(VulkanDescriptorSetState& state, uint32_t* dynamicOffset = nullptr)
     {
-        HeapVector<VkDescriptorSet> sets;
+        const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
 
-        HeapVector<uint32_t> offsets;
+        EXPECT_TRUE(state.FlushPendingDescriptorWrites(context));
 
-        uint32_t firstSet = 0;
+        EXPECT_EQ(resolved.firstSet, test::kLocalResourceSet);
 
-        EXPECT_TRUE(state.FlushPendingDescriptorWrites(context, sets, firstSet, offsets));
-
-        EXPECT_EQ(firstSet, test::kLocalResourceSet);
-
-        EXPECT_EQ(sets.size(), 1u);
+        EXPECT_EQ(resolved.sets.size(), 1u);
 
         if (dynamicOffset != nullptr)
         {
-            EXPECT_EQ(offsets.size(), 1u);
+            EXPECT_EQ(resolved.offsets.size(), 1u);
 
-            *dynamicOffset = offsets.empty() ? UINT32_MAX : offsets[0];
+            *dynamicOffset = resolved.offsets.empty() ? UINT32_MAX : resolved.offsets[0];
         }
 
-        return sets.empty() ? VK_NULL_HANDLE : sets[0];
+        return resolved.sets.empty() ? VK_NULL_HANDLE : resolved.sets[0];
     }
 
     void FillCache(VulkanPipeline* pipeline, uint32_t count)

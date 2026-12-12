@@ -467,9 +467,7 @@ protected:
     VulkanPipeline* m_pCurrentPipeline{nullptr};
 
 private:
-    HeapVector<VkDescriptorSet> m_descriptorSets;
-    HeapVector<uint32_t>        m_dynamicOffsets;
-    VulkanDescriptorSetState    m_descriptorSetState;
+    VulkanDescriptorSetState m_descriptorSetState;
 };
 
 class VulkanGfxState : public VulkanBindPointState

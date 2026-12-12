@@ -43,10 +43,11 @@ public:
 class RHIScheduledSubmissionTest : public testing::TestWithParam<std::tuple<RHIExecutionMode, bool>>
 {
 protected:
+    DestructionLog destroyed;
+
     void SetUp() override
     {
-        destroyed.clear();
-        rhi                                                          = ZEN_NEW() TestRHI();
+        rhi                                                          = ZEN_NEW() TestRHI(destroyed);
         rhi->submissionQueueCapabilities.asyncSubmissionDependencies = true;
         rhi->submissionQueueCapabilities                             = DistinctComputeQueues();
         rhi->submissionQueueCapabilities.queueIds[2]                 = std::get<1>(GetParam()) ? 1 : 2;

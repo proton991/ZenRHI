@@ -8,9 +8,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <tuple>
-#if defined(ZEN_WIN32)
-#    include <Windows.h>
-#endif
+#include <mutex>
+#include "ZenFoundation/Templates/HashMap.h"
 
 namespace zen
 {
@@ -43,8 +42,26 @@ struct RHISubmissionStateTestAccess
 namespace zen::test::fake
 {
 using namespace zen;
-inline std::unordered_set<uint64_t>                    destroyed;
-inline std::unordered_map<NameID, RHIShaderCreateInfo> reflectedShaderInfos;
+// The fixture outlives the device so shutdown tests can inspect deferred releases after teardown.
+class DestructionLog
+{
+public:
+    void Record(uint64_t id)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_ids.insert(id);
+    }
+
+    bool contains(uint64_t id) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_ids.contains(id);
+    }
+
+private:
+    mutable std::mutex           m_mutex;
+    std::unordered_set<uint64_t> m_ids;
+};
 
 class TestBuffer : public RHIBuffer
 {
@@ -62,7 +79,7 @@ public:
         return asyncComputeAccessible;
     }
 
-    explicit TestBuffer(const RHIBufferCreateInfo& info) : RHIBuffer(info), bytes(info.size, 0xCD) {}
+    TestBuffer(DestructionLog& log, const RHIBufferCreateInfo& info) : RHIBuffer(info), bytes(info.size, 0xCD), m_log(log) {}
 
     uint8_t* Map() override
     {
@@ -84,9 +101,11 @@ public:
     std::vector<uint8_t> bytes;
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -95,7 +114,9 @@ private:
 class TestAccelerationStructure : public RHIAccelerationStructure
 {
 public:
-    explicit TestAccelerationStructure(const RHIAccelerationStructureCreateInfo& info) : RHIAccelerationStructure(info) {}
+    TestAccelerationStructure(DestructionLog& log, const RHIAccelerationStructureCreateInfo& info) :
+        RHIAccelerationStructure(info), m_log(log)
+    {}
 
     bool IsAsyncComputeAccessible() const override
     {
@@ -103,9 +124,11 @@ public:
     }
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
         ZEN_DELETE(this);
     }
 };
@@ -113,18 +136,20 @@ private:
 class TestTextureView : public RHITextureView
 {
 public:
-    TestTextureView(RHITexture* texture, const RHITextureViewCreateInfo& info) :
-        RHITextureView(texture, info), m_textureIdentity(texture->GetStableId())
+    TestTextureView(DestructionLog& log, RHITexture* texture, const RHITextureViewCreateInfo& info) :
+        RHITextureView(texture, info), m_log(log), m_textureIdentity(texture->GetStableId())
     {}
 
 private:
+    DestructionLog& m_log;
+
     uint64_t m_textureIdentity;
 
     void Destroy() override
     {
-        EXPECT_FALSE(destroyed.contains(m_textureIdentity));
+        EXPECT_FALSE(m_log.contains(m_textureIdentity));
 
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -133,12 +158,14 @@ private:
 class TestSampler : public RHISampler
 {
 public:
-    explicit TestSampler(const RHISamplerCreateInfo& info) : RHISampler(info) {}
+    TestSampler(DestructionLog& log, const RHISamplerCreateInfo& info) : RHISampler(info), m_log(log) {}
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -154,7 +181,7 @@ public:
         return asyncComputeAccessible;
     }
 
-    explicit TestTexture(const RHITextureCreateInfo& info) : RHITexture(info)
+    TestTexture(DestructionLog& log, const RHITextureCreateInfo& info) : RHITexture(info), m_log(log)
     {
         RHITextureViewCreateInfo view{};
 
@@ -177,7 +204,7 @@ public:
 
     RHITextureView* CreateView(const RHITextureViewCreateInfo& info) override
     {
-        TestTextureView* view = ZEN_NEW() TestTextureView(this, info);
+        TestTextureView* view = ZEN_NEW() TestTextureView(m_log, this, info);
 
         view->BindRuntime(GetRuntime());
 
@@ -187,11 +214,13 @@ public:
     }
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
         DestroyOwnedViews();
 
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -381,7 +410,7 @@ public:
         }
     }
 
-    TestShader(const RHIShaderCreateInfo& info, uint32_t maxDescriptorSets) : RHIShader(info)
+    TestShader(DestructionLog& log, const RHIShaderCreateInfo& info, uint32_t maxDescriptorSets) : RHIShader(info), m_log(log)
     {
         if (!info.stageFlags.IsEmpty())
         {
@@ -454,9 +483,11 @@ public:
     }
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -465,11 +496,11 @@ private:
 class TestPipeline : public RHIPipeline
 {
 public:
-    explicit TestPipeline(const RHIGfxPipelineCreateInfo& info) : RHIPipeline(info) {}
+    TestPipeline(DestructionLog& log, const RHIGfxPipelineCreateInfo& info) : RHIPipeline(info), m_log(log) {}
 
-    explicit TestPipeline(const RHIComputePipelineCreateInfo& info) : RHIPipeline(info) {}
+    TestPipeline(DestructionLog& log, const RHIComputePipelineCreateInfo& info) : RHIPipeline(info), m_log(log) {}
 
-    explicit TestPipeline(const RHIRayTracingPipelineCreateInfo& info) : RHIPipeline(info) {}
+    TestPipeline(DestructionLog& log, const RHIRayTracingPipelineCreateInfo& info) : RHIPipeline(info), m_log(log) {}
 
     RHIPolygonCullMode GetCullMode() const
     {
@@ -482,9 +513,11 @@ public:
     }
 
 private:
+    DestructionLog& m_log;
+
     void Destroy() override
     {
-        destroyed.insert(GetStableId());
+        m_log.Record(GetStableId());
 
         ZEN_DELETE(this);
     }
@@ -1009,7 +1042,7 @@ public:
 class TestRHI : public DynamicRHI
 {
 public:
-    TestRHI()
+    explicit TestRHI(DestructionLog& log) : m_log(log)
     {
         info.uniformBufferAlignment = 16;
 
@@ -1135,7 +1168,8 @@ public:
 
     void DestroyViewport(RHIViewport*) override {}
 
-    bool failShaderCreation{false};
+    HashMap<NameID, RHIShaderCreateInfo> reflectedShaderInfos;
+    bool                                 failShaderCreation{false};
 
     RHIShader* CreateShader(const RHIShaderCreateInfo& info) override
     {
@@ -1143,8 +1177,7 @@ public:
 
         if (!failShaderCreation)
         {
-            if (std::unordered_map<NameID, RHIShaderCreateInfo>::iterator it = reflectedShaderInfos.find(info.name);
-                it != reflectedShaderInfos.end())
+            if (const auto it = reflectedShaderInfos.find(info.name); it != reflectedShaderInfos.end())
             {
                 RHIShaderCreateInfo reflectedInfo     = it->second;
 
@@ -1152,11 +1185,11 @@ public:
 
                 reflectedInfo.specializationConstants = info.specializationConstants;
 
-                result = Bind(ZEN_NEW() TestShader(reflectedInfo, this->info.maxBoundDescriptorSets));
+                result = Bind(ZEN_NEW() TestShader(m_log, reflectedInfo, this->info.maxBoundDescriptorSets));
             }
             else
             {
-                result = Bind(ZEN_NEW() TestShader(info, this->info.maxBoundDescriptorSets));
+                result = Bind(ZEN_NEW() TestShader(m_log, info, this->info.maxBoundDescriptorSets));
             }
         }
 
@@ -1179,7 +1212,7 @@ public:
 
         if (valid)
         {
-            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(info));
+            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(m_log, info));
 
             createdPipelines.push_back(pipeline);
 
@@ -1197,7 +1230,7 @@ public:
 
         if (pipelineCount != failPipelineCreationAt)
         {
-            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(info));
+            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(m_log, info));
 
             createdPipelines.push_back(pipeline);
 
@@ -1215,7 +1248,7 @@ public:
         if (pipelineCount != failPipelineCreationAt && info.pShader != nullptr
             && ValidateRayTracingShaderGroups(info.pShader->GetModules(), info.groups, counts))
         {
-            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(info));
+            TestPipeline* pipeline = Bind(ZEN_NEW() TestPipeline(m_log, info));
             createdPipelines.push_back(pipeline);
             result = pipeline;
         }
@@ -1224,7 +1257,7 @@ public:
 
     RHISampler* CreateSampler(const RHISamplerCreateInfo& info) override
     {
-        return Bind(ZEN_NEW() TestSampler(info));
+        return Bind(ZEN_NEW() TestSampler(m_log, info));
     }
 
     RHITexture* CreateTexture(const RHITextureCreateInfo& info) override
@@ -1237,7 +1270,7 @@ public:
 
         if (textureCreations != failTextureCreationAt)
         {
-            result             = Bind(ZEN_NEW() TestTexture(info));
+            result             = Bind(ZEN_NEW() TestTexture(m_log, info));
 
             lastCreatedTexture = result;
 
@@ -1283,7 +1316,7 @@ public:
 
         if (bufferCreations != failBufferCreationAt && !declined)
         {
-            TestBuffer* buffer = Bind(ZEN_NEW() TestBuffer(info));
+            TestBuffer* buffer = Bind(ZEN_NEW() TestBuffer(m_log, info));
             buffer->reportedAllocationBytes =
                 bufferAllocationPadding == UINT64_MAX && bufferAllocationAlignment == 1 ? 0 : GetBufferAllocationSize(info);
             result         = buffer;
@@ -1309,7 +1342,7 @@ public:
 
     RHIAccelerationStructure* CreateAccelerationStructure(const RHIAccelerationStructureCreateInfo& info) override
     {
-        return Bind(ZEN_NEW() TestAccelerationStructure(info));
+        return Bind(ZEN_NEW() TestAccelerationStructure(m_log, info));
     }
 
     RHISubmissionResult SubmitCommandLists(std::span<RHICommandList*> lists) override
@@ -1541,6 +1574,7 @@ public:
         return object;
     }
 
+    DestructionLog&     m_log;
     RHIDeviceRuntimePtr runtime{MakeRefCountPtr<RHIDeviceRuntime>()};
 
     RHIError translationError{};
@@ -1664,8 +1698,7 @@ class RHIExecutorTest : public testing::Test
 protected:
     void SetUp() override
     {
-        destroyed.clear();
-        rhi      = ZEN_NEW() TestRHI();
+        rhi      = ZEN_NEW() TestRHI(destroyed);
         executor = ZEN_NEW() RHICommandListExecutor(rhi, RHIExecutionMode::eThreaded);
     }
 
@@ -1683,116 +1716,11 @@ protected:
         rhi->beforeSubmission = std::bind_front(&RHISubmissionGate::OnSubmission, &gate);
     }
 
+    DestructionLog          destroyed;
     TestRHI*                rhi{nullptr};
     RHICommandListExecutor* executor{nullptr};
     RHISubmissionGate       gate;
 };
-
-#if defined(ZEN_WIN32)
-class RHIMessageWindow
-{
-public:
-    RHIMessageWindow()
-    {
-        handle = CreateWindowExW(0, L"STATIC", L"RHI message test", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
-                                 GetModuleHandleW(nullptr), nullptr);
-    }
-
-    ~RHIMessageWindow()
-    {
-        if (handle != nullptr)
-        {
-            DestroyWindow(handle);
-        }
-    }
-
-    void Send()
-    {
-        DWORD_PTR reply = 0;
-        SetLastError(ERROR_SUCCESS);
-        const LRESULT delivered = SendMessageTimeoutW(handle, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &reply);
-        if (delivered != 0)
-        {
-            ++deliveredCount;
-        }
-        else
-        {
-            lastError = GetLastError();
-        }
-    }
-
-    HWND     handle{nullptr};
-    uint32_t deliveredCount{0};
-    DWORD    lastError{ERROR_SUCCESS};
-};
-
-class RHIGatedWindowMessage
-{
-public:
-    RHIGatedWindowMessage(RHIThread& thread, RHIMessageWindow& window) :
-        m_thread(thread), m_window(window), m_release(m_open.get_future().share())
-    {
-        entered = m_entered.get_future();
-    }
-
-    ~RHIGatedWindowMessage()
-    {
-        Open();
-        m_thread.Stop();
-    }
-
-    void Run()
-    {
-        m_entered.set_value();
-        m_release.wait();
-        m_window.Send();
-    }
-
-    void Open()
-    {
-        if (!m_opened)
-        {
-            m_opened = true;
-            m_open.set_value();
-        }
-    }
-
-    std::future<void> entered;
-
-private:
-    RHIThread&               m_thread;
-    RHIMessageWindow&        m_window;
-    std::promise<void>       m_entered;
-    std::promise<void>       m_open;
-    std::shared_future<void> m_release;
-    bool                     m_opened{false};
-};
-
-// Runs on RHI while the window thread waits, past the point where Windows ghosts hung windows.
-inline bool IsHungAfterTimeout(HWND window)
-{
-    UINT timeoutMs = 5000;
-    SystemParametersInfoW(SPI_GETHUNGAPPTIMEOUT, 0, &timeoutMs, 0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs + 500));
-    return IsHungAppWindow(window) != FALSE;
-}
-
-inline void SleepDuringWait()
-{
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-}
-
-inline uint64_t GetCurrentThreadCPUTime100ns()
-{
-    FILETIME creation{};
-    FILETIME exit{};
-    FILETIME kernel{};
-    FILETIME user{};
-    GetThreadTimes(GetCurrentThread(), &creation, &exit, &kernel, &user);
-    return ((uint64_t(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime)
-         + ((uint64_t(user.dwHighDateTime) << 32) | user.dwLowDateTime);
-}
-#endif
 
 inline void ExpectPoint(const RHISubmissionPoint& point, RHICommandContextType queue, uint64_t serial)
 {

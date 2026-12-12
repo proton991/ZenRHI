@@ -530,13 +530,11 @@ void RHICommandListExecutor::RecycleCommandLists(RHICommandBatch& batch)
     }
 }
 
-RHISubmissionResult RHICommandListExecutor::ExecuteBatch(std::span<RHICommandList*> lists)
+RHICommandListExecutor::SubmissionOutcome RHICommandListExecutor::ExecuteBatch(std::span<RHICommandList*> lists)
 {
     m_runtime->thread.CheckOwnership();
 
-    RHISubmissionResult result = RHISubmissionResult::eFatal;
-
-    m_executionError           = {};
+    SubmissionOutcome outcome;
 
     for (RHICommandList* commands : lists)
     {
@@ -550,16 +548,16 @@ RHISubmissionResult RHICommandListExecutor::ExecuteBatch(std::span<RHICommandLis
 
     if (!m_blocked.load(std::memory_order_acquire))
     {
-        result = m_backend->SubmitCommandLists(lists);
+        outcome.submission = m_backend->SubmitCommandLists(lists);
 
-        if (result != RHISubmissionResult::eSuccess)
+        if (outcome.submission != RHISubmissionResult::eSuccess)
         {
-            m_executionError = m_backend->GetLastSubmissionError();
+            outcome.cause = m_backend->GetLastSubmissionError();
         }
 
-        if (result == RHISubmissionResult::eFatal)
+        if (outcome.submission == RHISubmissionResult::eFatal)
         {
-            PublishTerminalError(m_executionError);
+            PublishTerminalError(outcome.cause);
         }
     }
 
@@ -567,27 +565,34 @@ RHISubmissionResult RHICommandListExecutor::ExecuteBatch(std::span<RHICommandLis
 
     if (AreSubmissionsBlocked())
     {
-        result = RHISubmissionResult::eFatal;
+        outcome.submission = RHISubmissionResult::eFatal;
 
-        if (!m_executionError.IsFailure())
+        if (!outcome.cause.IsFailure())
         {
-            m_executionError = GetTerminalError();
+            outcome.cause = GetTerminalError();
         }
     }
 
-    if (result != RHISubmissionResult::eSuccess && !m_executionError.IsFailure())
+    if (outcome.submission != RHISubmissionResult::eSuccess && !outcome.cause.IsFailure())
     {
-        m_executionError = MakeRHIError(RHIErrorCode::eBackendFailure, "RHI submission", __FILE__, __LINE__);
+        outcome.cause = MakeRHIError(RHIErrorCode::eBackendFailure, "RHI submission", __FILE__, __LINE__);
     }
 
     CollectCompletedBatches();
 
-    return result;
+    return outcome;
 }
 
 RHISubmissionResult RHICommandListExecutor::SubmitCommandLists(std::span<RHICommandList*> lists)
 {
-    return m_runtime->thread.Invoke(&RHICommandListExecutor::ExecuteBatch, this, lists);
+    const SubmissionOutcome outcome = m_runtime->thread.Invoke(&RHICommandListExecutor::ExecuteBatch, this, lists);
+    m_lastSubmissionError           = outcome.cause;
+    return outcome.submission;
+}
+
+RHIError RHICommandListExecutor::GetLastSubmissionError() const
+{
+    return m_lastSubmissionError;
 }
 
 RHIQueueCapabilities RHICommandListExecutor::GetQueueCapabilities() const
@@ -813,8 +818,7 @@ bool RHICommandListExecutor::ExecuteGroups(RHICommandBatch& batch)
         size_t end                        = first + 1;
 
         // One native call atomically accepts or rejects every list in it.
-        // Logical queues can share a native handle but keep separate pending workloads;
-        // flush each logical run before advancing so backend queue-drain order cannot reorder it.
+        // Resolve predecessor serials between runs on different logical queues.
         while (m_submissionQueueCapabilities.asyncSubmissionDependencies && end < batch.groups.size()
                && queue == batch.groups[end].commands->GetContext()->GetContextType())
         {
@@ -869,12 +873,13 @@ bool RHICommandListExecutor::ExecuteGroups(RHICommandBatch& batch)
             }
         }
 
-        RHISubmissionResult submitted = ready ? ExecuteBatch(lists) : unsubmitted;
-
-        const RHIError cause =
-            ready ? m_executionError
-                  : RHIErrorOr(batch.result.cause,
-                               MakeRHIError(RHIErrorCode::eInvalidArgument, "RHI group preparation", __FILE__, __LINE__));
+        const SubmissionOutcome outcome =
+            ready ? ExecuteBatch(lists)
+                  : SubmissionOutcome{
+                        unsubmitted, RHIErrorOr(batch.result.cause, MakeRHIError(RHIErrorCode::eInvalidArgument,
+                                                                                 "RHI group preparation", __FILE__, __LINE__))};
+        RHISubmissionResult submitted = outcome.submission;
+        const RHIError&     cause     = outcome.cause;
 
         if (!batch.result.cause.IsFailure() && cause.IsFailure())
         {
@@ -981,11 +986,13 @@ void RHICommandListExecutor::PresentFrame(RHICommandBatch& batch, bool acceptedW
             RHICommandList* lists[] = {present};
             const uint64_t  before  = m_backend->GetLastSubmittedSerial(RHICommandContextType::eGraphics);
 
-            result.submission       = prepared ? ExecuteBatch(lists) : RHISubmissionResult::eFatal;
+            const SubmissionOutcome outcome =
+                prepared ? ExecuteBatch(lists) : SubmissionOutcome{RHISubmissionResult::eFatal, prepared.error};
+            result.submission = outcome.submission;
 
             if (!result.cause.IsFailure())
             {
-                result.cause = m_executionError;
+                result.cause = outcome.cause;
             }
 
             if (result.submission == RHISubmissionResult::eRejected
@@ -1285,11 +1292,16 @@ bool RHICommandListExecutor::AreSubmissionsBlocked() const
     return m_blocked.load(std::memory_order_acquire) || m_runtime->thread.HasTaskFailure();
 }
 
+RHIExecutionCounters RHICommandListExecutor::GetExecutionCounters() const
+{
+    return m_backend->GetExecutionCounters();
+}
+
 RHIThreadMetrics RHICommandListExecutor::GetThreadMetrics() const
 {
-    return {m_submittedBatches.load(),   m_completedBatches.load(),         m_executionCPUUs.load(),
-            m_queueWaitUs.load(),        m_pendingBatches.load(),           m_peakPendingBatches.load(),
-            m_submitGroupsWaitNS.load(), m_backend->GetExecutionCounters(), RHIWorkerTimer::Read()};
+    return {m_submittedBatches.load(),   m_completedBatches.load(), m_executionCPUUs.load(),
+            m_queueWaitUs.load(),        m_pendingBatches.load(),   m_peakPendingBatches.load(),
+            m_submitGroupsWaitNS.load(), GetExecutionCounters(),    RHIWorkerTimer::Read()};
 }
 
 RHIAPIType RHICommandListExecutor::GetAPIType()

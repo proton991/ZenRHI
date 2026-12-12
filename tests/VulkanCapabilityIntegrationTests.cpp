@@ -416,6 +416,30 @@ protected:
     }
 };
 
+TEST_F(VulkanCapabilityIntegrationTest, ReportsNativeComputeAndStorageLimits)
+{
+    const RHIGPUInfo& deviceInfo         = session->rhi.QueryGPUInfo();
+
+    const VkPhysicalDeviceLimits& limits = session->rhi.GetDevice()->GetPhysicalDeviceProperties().limits;
+
+    EXPECT_EQ(deviceInfo.maxComputeWorkGroupInvocations, limits.maxComputeWorkGroupInvocations);
+
+    EXPECT_EQ(deviceInfo.maxStorageBufferRange, limits.maxStorageBufferRange);
+
+    EXPECT_EQ(deviceInfo.supportFragmentStoresAndAtomics,
+              session->rhi.GetDevice()->GetPhysicalDeviceFeatures().fragmentStoresAndAtomics != VK_FALSE);
+
+    EXPECT_EQ(deviceInfo.supportIndependentBlend,
+              session->rhi.GetDevice()->GetPhysicalDeviceFeatures().independentBlend != VK_FALSE);
+
+    for (uint32_t axis = 0; axis < 3; ++axis)
+    {
+        EXPECT_EQ(deviceInfo.maxComputeWorkGroupSize[axis], limits.maxComputeWorkGroupSize[axis]);
+
+        EXPECT_EQ(deviceInfo.maxComputeWorkGroupCount[axis], limits.maxComputeWorkGroupCount[axis]);
+    }
+}
+
 TEST_F(VulkanCapabilityIntegrationTest, QueueCapabilitiesMatchActualHandlesAndTimelineSupport)
 {
     VulkanDevice* device                    = session->rhi.GetDevice();
@@ -425,6 +449,8 @@ TEST_F(VulkanCapabilityIntegrationTest, QueueCapabilitiesMatchActualHandlesAndTi
     EXPECT_TRUE(capabilities.computeSupported);
 
     EXPECT_TRUE(capabilities.asyncSubmissionDependencies);
+
+    EXPECT_EQ(session->rhi.GetCommandContext(RHICommandContextType::eMax), nullptr);
 
     for (uint32_t i = 0; i < static_cast<uint32_t>(RHICommandContextType::eMax); ++i)
     {

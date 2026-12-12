@@ -4,6 +4,8 @@ namespace
 class FrameTimingTestRHI : public TestRHI
 {
 public:
+    using TestRHI::TestRHI;
+
     enum class Event
     {
         eBegin,
@@ -88,9 +90,7 @@ class RHIGPUFrameExecutorTest : public RHIExecutorTest
 protected:
     void SetUp() override
     {
-        destroyed.clear();
-
-        timingRHI = ZEN_NEW() FrameTimingTestRHI();
+        timingRHI = ZEN_NEW() FrameTimingTestRHI(destroyed);
 
         rhi       = timingRHI;
 
@@ -256,7 +256,8 @@ TEST(RHIGPUFrameExecutor, ReplayUsesFreshCapturesInInlineAndThreadedModes)
 {
     for (const RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
     {
-        FrameTimingTestRHI* backend = ZEN_NEW() FrameTimingTestRHI();
+        DestructionLog      log;
+        FrameTimingTestRHI* backend = ZEN_NEW() FrameTimingTestRHI(log);
 
         {
             RHICommandListExecutor executor(backend, mode);

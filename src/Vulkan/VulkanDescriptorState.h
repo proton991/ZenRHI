@@ -19,10 +19,20 @@ public:
 
     bool SetShaderParameters(RHIShaderParameterView parameters, uint64_t recordedEpoch = 0, uint64_t transaction = 0);
 
-    RHIStatus FlushPendingDescriptorWrites(VulkanCommandListContext*    pContext,
-                                           HeapVector<VkDescriptorSet>& outDescriptorSets,
-                                           uint32_t&                    outFirstSet,
-                                           HeapVector<uint32_t>&        outDynamicOffsets);
+    struct ResolvedBindings
+    {
+        HeapVector<VkDescriptorSet> sets;
+        HeapVector<uint32_t>        offsets;
+        uint32_t                    firstSet{0};
+    };
+
+    RHIStatus FlushPendingDescriptorWrites(VulkanCommandListContext* pContext);
+
+    // Borrow after a successful flush. A later flush can replace the contents.
+    const ResolvedBindings& GetResolvedBindings() const
+    {
+        return m_resolved;
+    }
 
 private:
     VulkanRHI* m_pRHI{nullptr};
@@ -83,11 +93,9 @@ private:
         bool                dirty{false};
     };
 
-    void SetPackedValueParameter(uint32_t setIdx, uint32_t bindingIdx, uint32_t byteSize, const uint8_t* pData);
-
     RHIStatus FlushPackedValueBuffers();
 
-    PackedValueBufferState* FindOrAddPackedValueBuffer(uint32_t setIdx, uint32_t bindingIdx);
+    PackedValueBufferState& FindOrAddPackedValueBuffer(uint32_t setIdx, uint32_t bindingIdx);
 
     VulkanPipeline* m_pPipeline{nullptr};
 
@@ -102,12 +110,10 @@ private:
     uint64_t m_pipelineIdentity{0};
 
 
-    VulkanCommandListContext*   m_lastContext{nullptr};
-    uint64_t                    m_lastWorkloadGeneration{0};
-    uint64_t                    m_lastCacheRevision{0};
-    HeapVector<VkDescriptorSet> m_resolvedSets;
-    HeapVector<uint32_t>        m_resolvedOffsets;
-    uint32_t                    m_resolvedFirstSet{0};
+    VulkanCommandListContext* m_lastContext{nullptr};
+    uint64_t                  m_lastWorkloadGeneration{0};
+    uint64_t                  m_lastCacheRevision{0};
+    ResolvedBindings          m_resolved;
 
     bool m_parametersValid{true};
 };

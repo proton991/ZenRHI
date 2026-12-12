@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <mutex>
 #include "ZenRHI/RHICommandList.h"
 #include "ZenFoundation/Templates/HeapVector.h"
 #include "Vulkan/VulkanHeaders.h"
@@ -95,8 +97,6 @@ protected:
     void Destroy() override;
 
 private:
-    friend struct VulkanViewportTestAccess;
-
     VulkanViewport(VulkanDevice* pDevice, zen::RHIWindowHandle pWindowPtr, uint32_t width, uint32_t height, bool enableVSync);
 
     bool CreateSwapchain(VulkanSwapchainRecreateInfo* pRecreateInfo);
@@ -105,6 +105,8 @@ private:
     bool CreateBackBuffers();
 
     void DestroySwapchain(VulkanSwapchainRecreateInfo* pRecreateInfo);
+
+    void PublishRecreationState();
 
     bool TryAcquireNextImage();
 
@@ -126,10 +128,18 @@ private:
     VulkanTexture*   m_pColorBackBuffer{nullptr};
     VulkanTexture*   m_pDepthStencilBackBuffer{nullptr};
 
-    uint64_t         m_presentSignalGeneration{0};
-    bool             m_presentAcquiredFailed{false};
-    bool             m_suspended{false};
-    RHIPresentResult m_presentResult{};
-    RHIError         m_recreationError{};
+    uint64_t m_presentSignalGeneration{0};
+    bool     m_presentAcquiredFailed{false};
+    // Only the RHI owner changes state. Readers never need to follow a replaceable swapchain pointer.
+    enum class PresentationState : uint8_t
+    {
+        eReady,
+        eRecreate,
+        eSuspended
+    };
+    std::atomic<PresentationState> m_state{PresentationState::eSuspended};
+    mutable std::mutex             m_surfaceMutex; // Protects a deferred extent probe against inline replacement.
+    RHIPresentResult               m_presentResult{};
+    RHIError                       m_recreationError{};
 };
 } // namespace zen

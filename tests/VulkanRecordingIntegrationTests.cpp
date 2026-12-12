@@ -392,6 +392,16 @@ protected:
         context->RHISetDepthBias(0, 0, 0);
     }
 
+    void RecordDraws(RHIPipeline* pipeline, uint32_t count)
+    {
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            DynamicState();
+            context->RHIBindPipeline(pipeline);
+            context->RHIDraw(3, 1, 0, 0);
+        }
+    }
+
     void CheckPixel(VulkanBuffer* buffer, uint32_t x, uint32_t y, const Color& color)
     {
         const uint8_t* pixel = buffer->Map() + (y * 8 + x) * 4;
@@ -1215,22 +1225,19 @@ TEST_F(VulkanRecordingIntegrationTest, MeasureRepeatedDrawRecording)
 
         ResetCounts();
 
-        const Clock::time_point start = Clock::now();
-
-        for (uint32_t i = 0; i < drawsPerSample; ++i)
+        if (sample == 0)
         {
-            DynamicState();
-
-            context->RHIBindPipeline(pipeline);
-
-            context->RHIDraw(3, 1, 0, 0);
+            // The first draw resolves descriptors. Check reuse during warm-up so counter scans stay outside timing.
+            RecordDraws(pipeline, 1);
+            const size_t allocationStart = DefaultAllocator::GetTrackedAllocationEvents();
+            RecordDraws(pipeline, drawsPerSample - 1);
+            EXPECT_EQ(DefaultAllocator::GetTrackedAllocationEvents(), allocationStart);
         }
-
-        const double micros = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
-
-        if (sample != 0)
+        else
         {
-            times.push_back(micros);
+            const Clock::time_point start = Clock::now();
+            RecordDraws(pipeline, drawsPerSample);
+            times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - start).count());
         }
 
         EXPECT_EQ(draw->calls, drawsPerSample);

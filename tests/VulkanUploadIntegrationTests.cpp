@@ -1,4 +1,9 @@
+#include <algorithm>
+#include <functional>
+#include <latch>
 #include <span>
+#include <thread>
+#include "Vulkan/VulkanResourceAllocator.h"
 #include "ZenRHI/RHIDeviceDesc.h"
 #include "TestShaderModule.h"
 #include "ZenRHI/RHICommandListExecutor.h"
@@ -298,6 +303,52 @@ protected:
     static inline HeapVector<uint32_t>     submitBatchCounts;
     static inline HeapVector<uint32_t>     batchWaitCounts;
 };
+
+void ReleaseSamplers(std::latch& ready, std::span<RHIResourcePtr<RHISampler>> samplers)
+{
+    ready.arrive_and_wait();
+    for (RHIResourcePtr<RHISampler>& sampler : samplers)
+    {
+        sampler.Reset();
+    }
+}
+
+TEST_P(VulkanUploadIntegrationTest, ConcurrentFinalReleasesReturnDistinctResourceSlots)
+{
+    PagedAllocator<VersatileResource>&                              allocator   = backend->GetResourceAllocator();
+    const uint64_t                                                  baseline    = allocator.GetAllocationCount();
+    constexpr size_t                                                threadCount = 4;
+    constexpr size_t                                                batchSize   = 32;
+    std::array<RHIResourcePtr<RHISampler>, threadCount * batchSize> samplers;
+
+    for (int round = 0; round < 4; ++round)
+    {
+        std::array<RHISampler*, samplers.size()> slots{};
+        for (size_t i = 0; i < samplers.size(); ++i)
+        {
+            samplers[i] = RHIResourcePtr<RHISampler>::Adopt(executor->CreateSampler({}));
+            slots[i]    = samplers[i].Get();
+            ASSERT_NE(slots[i], nullptr);
+        }
+
+        std::sort(slots.begin(), slots.end(), std::less<RHISampler*>{});
+        ASSERT_EQ(std::adjacent_find(slots.begin(), slots.end()), slots.end());
+        EXPECT_EQ(allocator.GetAllocationCount(), baseline + slots.size());
+
+        std::latch                           ready(threadCount);
+        std::array<std::thread, threadCount> threads;
+        for (size_t i = 0; i < threads.size(); ++i)
+        {
+            threads[i] = std::thread(ReleaseSamplers, std::ref(ready), std::span(samplers).subspan(i * batchSize, batchSize));
+        }
+        for (std::thread& thread : threads)
+        {
+            thread.join();
+        }
+        executor->GetRuntime().thread.Flush();
+        ASSERT_EQ(allocator.GetAllocationCount(), baseline);
+    }
+}
 
 TEST_P(VulkanUploadIntegrationTest, ReadbackCopyMakesOnlyWrittenRangeHostAvailable)
 {
@@ -601,7 +652,10 @@ TEST_P(VulkanUploadIntegrationTest, PackedRunsKeepDistinctSignalsAndLaterWaitsOn
         EXPECT_EQ(result.groups[i].accepted.serial, serials[i]);
     }
 
-    EXPECT_EQ(backend->GetExecutionCounters().submissions - beforeCalls, 3u);
+    const uint64_t submissions = executor->GetExecutionCounters().submissions;
+    EXPECT_EQ(submissions - beforeCalls, 3u);
+    EXPECT_EQ(backend->GetExecutionCounters().submissions, submissions);
+    EXPECT_EQ(executor->GetThreadMetrics().native.submissions, submissions);
 
     ASSERT_EQ(submitBatchCounts.size(), 3u);
 

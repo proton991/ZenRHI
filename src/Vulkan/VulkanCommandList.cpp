@@ -1000,15 +1000,15 @@ VulkanCommandBuffer* VulkanBindPointState::BindForCommand(VulkanCommandListConte
     {
         VulkanCommandBuffer* commandBuffer = pContext->GetCommandBuffer();
 
-        uint32_t firstSet                  = 0;
-
         // Always resolve/retain descriptor pools: cache eviction and a new workload can
         // require work even when the native binding commands themselves are unchanged.
-        preparation = m_descriptorSetState.FlushPendingDescriptorWrites(pContext, m_descriptorSets, firstSet, m_dynamicOffsets);
+        preparation = m_descriptorSetState.FlushPendingDescriptorWrites(pContext);
 
         if (static_cast<bool>(preparation))
         {
-            commandBuffer->BindPipelineAndDescriptorSets(m_pCurrentPipeline, m_descriptorSets, firstSet, m_dynamicOffsets);
+            const VulkanDescriptorSetState::ResolvedBindings& bindings = m_descriptorSetState.GetResolvedBindings();
+            commandBuffer->BindPipelineAndDescriptorSets(m_pCurrentPipeline, bindings.sets, bindings.firstSet,
+                                                         bindings.offsets);
 
             result = commandBuffer;
         }
@@ -1998,9 +1998,7 @@ RHIStatus VulkanRHI::TranslateCommandLists(std::span<RHICommandList*> lists, Vul
                 batch.workloads.back()->m_submissionBoundary = true;
             }
 
-            batch.transactions.push_back(owner);
-
-            batch.lists.push_back({context, commands, first, static_cast<uint32_t>(batch.workloads.size()) - first});
+            batch.lists.push_back({context, commands, first, static_cast<uint32_t>(batch.workloads.size()) - first, owner});
         }
     }
 
@@ -2011,16 +2009,14 @@ RHIStatus VulkanRHI::TranslateCommandLists(std::span<RHICommandList*> lists, Vul
             batch.workloads[i]->m_pQueue->DiscardWorkload(batch.workloads[i]);
         }
 
-        for (size_t i = firstList; i < batch.transactions.size(); ++i)
+        for (size_t i = firstList; i < batch.lists.size(); ++i)
         {
-            m_pBindlessHeap->ResolveTransaction(batch.transactions[i], false);
+            m_pBindlessHeap->ResolveTransaction(batch.lists[i].transaction, false);
         }
 
         batch.workloads.resize(firstWorkload);
 
         batch.lists.resize(firstList);
-
-        batch.transactions.resize(firstList);
 
         for (RHICommandList* commands : lists)
         {
@@ -2034,47 +2030,65 @@ RHIStatus VulkanRHI::TranslateCommandLists(std::span<RHICommandList*> lists, Vul
     return status;
 }
 
+static RHISubmissionResult SubmitQueue(VulkanQueue& queue, bool& submitted)
+{
+    uint64_t            serial = 0;
+    RHISubmissionResult result = queue.SubmitPendingWorkloads(serial);
+    if (result == RHISubmissionResult::eRejected && submitted)
+    {
+        // A retry would repeat the accepted prefix.
+        result = RHISubmissionResult::eFatal;
+    }
+    submitted |= serial != 0;
+    return result;
+}
+
 RHISubmissionResult VulkanRHI::SubmitTranslated(VulkanTranslatedBatch& batch)
 {
     m_runtime->thread.CheckOwnership();
 
-    for (VulkanWorkload* workload : batch.workloads)
+    RHISubmissionResult result    = m_submissionBlocked ? RHISubmissionResult::eFatal : RHISubmissionResult::eSuccess;
+    bool                submitted = false;
+
+    // Logical queues have separate timelines even when they share a VkQueue. Only consecutive lists can be batched.
+    std::array<bool, ToUnderlying(RHICommandContextType::eMax)> visited{};
+    size_t                                                      next = 0;
+    while (next < batch.lists.size() && result == RHISubmissionResult::eSuccess)
     {
-        workload->m_pQueue->EnqueueWorkload(workload);
-    }
+        const size_t              first                  = next;
+        VulkanCommandListContext* context                = batch.lists[first].pContext;
+        VulkanQueue*              queue                  = context->GetQueue();
+        visited[ToUnderlying(context->GetContextType())] = true;
 
-    HeapVector<VulkanQueue*> queues;
-
-    for (uint32_t i = 0; i < ToUnderlying(RHICommandContextType::eMax); ++i)
-    {
-        VulkanQueue* queue = m_pDevice->GetQueue(static_cast<RHICommandContextType>(i));
-
-        if (std::find(queues.begin(), queues.end(), queue) == queues.end())
+        do
         {
-            queues.push_back(queue);
+            const VulkanTranslatedBatch::ListRange& range = batch.lists[next++];
+            for (uint32_t i = 0; i < range.workloadCount; ++i)
+            {
+                queue->EnqueueWorkload(batch.workloads[range.firstWorkload + i]);
+            }
+        } while (next < batch.lists.size() && batch.lists[next].pContext->GetQueue() == queue);
+
+        result = SubmitQueue(*queue, submitted);
+
+        // The next visit polls completions and can recycle these workloads. Serials are monotonic within a run.
+        for (size_t i = first; i < next && result == RHISubmissionResult::eSuccess; ++i)
+        {
+            const VulkanTranslatedBatch::ListRange& range = batch.lists[i];
+            if (range.workloadCount != 0)
+            {
+                const size_t last = range.firstWorkload + range.workloadCount - 1;
+                range.pCommands->SetSubmittedSerial(batch.workloads[last]->m_submissionSerial);
+            }
         }
     }
 
-    RHISubmissionResult result = m_submissionBlocked ? RHISubmissionResult::eFatal : RHISubmissionResult::eSuccess;
-
-    bool submitted             = false;
-
-    for (VulkanQueue* queue : queues)
+    // An empty span still flushes pending work and advances retirement on all queues.
+    for (uint32_t i = 0; i < visited.size() && result == RHISubmissionResult::eSuccess; ++i)
     {
-        if (result != RHISubmissionResult::eSuccess)
+        if (!visited[i])
         {
-            break;
-        }
-
-        uint64_t serial  = 0;
-
-        result           = queue->SubmitPendingWorkloads(serial);
-
-        submitted       |= serial != 0;
-
-        if (result == RHISubmissionResult::eRejected && submitted)
-        {
-            result = RHISubmissionResult::eFatal;
+            result = SubmitQueue(*m_pDevice->GetQueue(static_cast<RHICommandContextType>(i)), submitted);
         }
     }
 
@@ -2083,24 +2097,18 @@ RHISubmissionResult VulkanRHI::SubmitTranslated(VulkanTranslatedBatch& batch)
         BlockSubmissions(GetSubmissionFailureCause());
     }
 
-    // Workload objects stay alive until every list has read the actual accepted serials.
-    // Shared physical queues must not be polled again before these references are consumed.
-    for (size_t i = 0; i < batch.lists.size(); ++i)
+    // The untouched suffix never reached a native queue. Only enqueued work can have uncertain ownership.
+    if (next < batch.lists.size())
     {
-        const VulkanTranslatedBatch::ListRange& range = batch.lists[i];
-
-        uint64_t serial                               = 0;
-
-        for (uint32_t j = 0; j < range.workloadCount; ++j)
+        for (size_t i = batch.lists[next].firstWorkload; i < batch.workloads.size(); ++i)
         {
-            serial = std::max(serial, batch.workloads[range.firstWorkload + j]->m_submissionSerial);
+            batch.workloads[i]->m_pQueue->DiscardWorkload(batch.workloads[i]);
         }
+    }
 
-        range.pCommands->SetSubmittedSerial(serial);
-
-        m_pBindlessHeap->ResolveTransaction(batch.transactions[i],
-                                            result == RHISubmissionResult::eSuccess || result == RHISubmissionResult::eFatal);
-
+    for (const VulkanTranslatedBatch::ListRange& range : batch.lists)
+    {
+        m_pBindlessHeap->ResolveTransaction(range.transaction, result != RHISubmissionResult::eRejected);
         if (result == RHISubmissionResult::eRejected)
         {
             range.pContext->RHIDiscardRecording();
@@ -2108,14 +2116,15 @@ RHISubmissionResult VulkanRHI::SubmitTranslated(VulkanTranslatedBatch& batch)
     }
 
     batch.workloads.clear();
-
     batch.lists.clear();
 
-    batch.transactions.clear();
-
-    for (VulkanQueue* queue : queues)
+    if (result != RHISubmissionResult::eSuccess)
     {
-        queue->DiscardPendingWorkloads(result == RHISubmissionResult::eFatal);
+        for (uint32_t i = 0; i < visited.size(); ++i)
+        {
+            m_pDevice->GetQueue(static_cast<RHICommandContextType>(i))
+                ->DiscardPendingWorkloads(result == RHISubmissionResult::eFatal);
+        }
     }
 
     return result;

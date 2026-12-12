@@ -424,18 +424,22 @@ void RHICommandList::BeginRendering(const RHIRenderingLayout* pRenderingLayout)
 {
     ZEN_RHI_VERIFY(pRenderingLayout != nullptr);
 
-    for (uint32_t i = 0; i < pRenderingLayout->numColorRenderTargets; ++i)
+    // Preserve the invalid count for backend rejection without reading past the fixed array.
+    if (pRenderingLayout->numColorRenderTargets <= MAX_NUM_COLOR_ATTACHMENTS)
     {
-        RetainResource(pRenderingLayout->colorRenderTargets[i].pTextureView);
+        for (uint32_t i = 0; i < pRenderingLayout->numColorRenderTargets; ++i)
+        {
+            RetainResource(pRenderingLayout->colorRenderTargets[i].pTextureView);
 
-        RetainResource(pRenderingLayout->colorRenderTargets[i].pTexture);
-    }
+            RetainResource(pRenderingLayout->colorRenderTargets[i].pTexture);
+        }
 
-    if (pRenderingLayout->hasDepthStencilRT)
-    {
-        RetainResource(pRenderingLayout->depthStencilRenderTarget.pTextureView);
+        if (pRenderingLayout->hasDepthStencilRT)
+        {
+            RetainResource(pRenderingLayout->depthStencilRenderTarget.pTextureView);
 
-        RetainResource(pRenderingLayout->depthStencilRenderTarget.pTexture);
+            RetainResource(pRenderingLayout->depthStencilRenderTarget.pTexture);
+        }
     }
 
     ALLOC_CMD(RHICommandBeginRendering)(pRenderingLayout);

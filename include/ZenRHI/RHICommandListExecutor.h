@@ -201,10 +201,14 @@ public:
 
     RHIError GetTerminalError() const override;
 
+    RHIError GetLastSubmissionError() const override;
+
     bool HasDeviceLoss() const override
     {
         return m_runtime->thread.HasDeviceLoss();
     }
+
+    RHIExecutionCounters GetExecutionCounters() const override;
 
     RHIThreadMetrics GetThreadMetrics() const;
 
@@ -328,7 +332,13 @@ private:
 
     void CancelBatch(const RefCountPtr<RHICommandBatch>& batch);
 
-    RHISubmissionResult ExecuteBatch(std::span<RHICommandList*> lists);
+    struct SubmissionOutcome
+    {
+        RHISubmissionResult submission{RHISubmissionResult::eFatal};
+        RHIError            cause{};
+    };
+
+    SubmissionOutcome ExecuteBatch(std::span<RHICommandList*> lists);
 
     void ExecuteBeginFrame();
 
@@ -367,21 +377,21 @@ private:
 
     void RecycleCommandLists(RHICommandBatch& batch);
 
-    DynamicRHI*                                                          m_backend;
-    RHIDeviceRuntimePtr                                                  m_runtime;
-    RHIExecutionMode                                                     m_mode;
-    std::thread::id                                                      m_renderThread;
-    std::atomic<bool>                                                    m_blocked{false};
-    mutable std::mutex                                                   m_errorMutex;
-    RHIError                                                             m_terminalError{};
-    RHIError                                                             m_executionError{};
-    std::atomic<bool>                                                    m_progressPollPending{false};
-    bool                                                                 m_destroyed{false};
-    RHIGPUInfo                                                           m_gpuInfo;
-    RHIAPIType                                                           m_apiType;
-    NameID                                                               m_name;
-    DataFormat                                                           m_depthFormat;
-    const RHIQueueCapabilities                                           m_submissionQueueCapabilities;
+    DynamicRHI*                m_backend;
+    RHIDeviceRuntimePtr        m_runtime;
+    RHIExecutionMode           m_mode;
+    std::thread::id            m_renderThread;
+    std::atomic<bool>          m_blocked{false};
+    mutable std::mutex         m_errorMutex;
+    RHIError                   m_terminalError{};
+    RHIError                   m_lastSubmissionError{}; // Render owner only. Ticket causes travel with the batch.
+    std::atomic<bool>          m_progressPollPending{false};
+    bool                       m_destroyed{false};
+    RHIGPUInfo                 m_gpuInfo;
+    RHIAPIType                 m_apiType;
+    NameID                     m_name;
+    DataFormat                 m_depthFormat;
+    const RHIQueueCapabilities m_submissionQueueCapabilities;
     SmallVector<RHIQueueCopyCapabilities, RHICompletionSet::kQueueCount> m_queueCapabilities;
     // Populate before starting the worker; owned atomics retain stable addresses.
     std::atomic<uint64_t>                                                m_publishedFrameNumber{0};

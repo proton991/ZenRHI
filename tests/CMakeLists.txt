@@ -109,6 +109,7 @@ add_executable(ZenRHIVulkanIntegrationTests
     VulkanShaderLayoutIntegrationTests.cpp
     VulkanCommandValidationIntegrationTests.cpp
     VulkanSwapchainIntegrationTests.cpp
+    VulkanViewportExecutorTests.cpp
     VulkanValidationProbe.cpp
     VulkanProductionFailureTests.cpp
     VulkanBindingIntegrationTests.cpp

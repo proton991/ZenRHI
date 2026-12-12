@@ -260,7 +260,7 @@ void VulkanQueue::DiscardPendingWorkloads(bool uncertain)
     m_pDevice->GetRHI()->GetLifetimeTracker().Collect();
 }
 
-void VulkanQueue::MergeWorkloads(const HeapVector<VulkanWorkload*>& workloadsToSubmit, WorkloadMergeResult& outMergeResult)
+void VulkanQueue::MergeWorkloads(std::span<VulkanWorkload* const> workloadsToSubmit, WorkloadMergeResult& outMergeResult)
 {
     outMergeResult.workloadsToSubmit.reserve(workloadsToSubmit.size());
 
@@ -465,7 +465,7 @@ RHISubmissionResult VulkanQueue::SubmitWorkloads(uint64_t& lastSubmissionSerial)
 {
     RHISubmissionResult returnValue{};
 
-    HeapVector<VulkanWorkload*> workloadsToSubmit;
+    SmallVector<VulkanWorkload*, kInlineSubmitCount> workloadsToSubmit;
 
     workloadsToSubmit.reserve(m_workloadsPendingSubmit.Size());
 

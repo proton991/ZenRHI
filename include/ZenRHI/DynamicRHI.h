@@ -232,7 +232,7 @@ public:
         return GetTerminalError().code == RHIErrorCode::eDeviceLost;
     }
 
-    // Read on the backend owner immediately after a rejected native submission.
+    // Read on the submitting owner after SubmitCommandLists. Group and frame causes travel with their results.
     virtual RHIError GetLastSubmissionError() const
     {
         return GetTerminalError();

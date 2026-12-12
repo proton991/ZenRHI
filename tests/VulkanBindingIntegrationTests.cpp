@@ -10,6 +10,7 @@
 #include "Vulkan/VulkanTexture.h"
 #include "ZenRHI/RHIAccelerationStructure.h"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <unordered_set>
@@ -599,15 +600,11 @@ TEST_F(VulkanBindingIntegrationTest, TextureCannotFillSamplerBinding)
 
     context->GetCommandBuffer();
 
-    HeapVector<VkDescriptorSet> sets;
+    const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
 
-    HeapVector<uint32_t> offsets;
+    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
 
-    uint32_t firstSet = 0;
-
-    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, firstSet, offsets));
-
-    EXPECT_TRUE(sets.empty());
+    EXPECT_TRUE(resolved.sets.empty());
 }
 
 TEST_F(VulkanBindingIntegrationTest, MissingRequiredSetsRejectDispatchAndAllowDiscardRecovery)
@@ -866,19 +863,17 @@ TEST_F(VulkanBindingIntegrationTest, UnpopulatedPartiallyBoundSetIsResolved)
     VulkanDescriptorSetState state(&session->rhi);
     state.SetPipeline(pipeline);
     context->GetCommandBuffer();
-    HeapVector<VkDescriptorSet> sets;
-    HeapVector<uint32_t>        offsets;
-    uint32_t                    firstSet = 0;
-    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, firstSet, offsets));
-    EXPECT_EQ(firstSet, 1u);
-    ASSERT_EQ(sets.size(), 1u);
-    EXPECT_NE(sets[0], VK_NULL_HANDLE);
+    const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
+    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
+    EXPECT_EQ(resolved.firstSet, 1u);
+    ASSERT_EQ(resolved.sets.size(), 1u);
+    EXPECT_NE(resolved.sets[0], VK_NULL_HANDLE);
     RHIBatchedShaderParameters emptyFirst;
     emptyFirst.AddResourceParam(*pipeline->GetShader()->GetSRDByLocation(1, 0), nullptr, nullptr, 0);
     ASSERT_TRUE(state.SetShaderParameters(emptyFirst.GetView(), 0, 0));
-    EXPECT_TRUE(state.FlushPendingDescriptorWrites(context, sets, firstSet, offsets));
+    EXPECT_TRUE(state.FlushPendingDescriptorWrites(context));
     // An empty partially-bound array can be bound, but its unpopulated elements cannot be accessed.
-    EXPECT_TRUE(offsets.empty());
+    EXPECT_TRUE(resolved.offsets.empty());
 }
 
 TEST_F(VulkanBindingIntegrationTest, InvalidSamplerElementsNeverWriteOrPublishDescriptors)
@@ -900,20 +895,18 @@ TEST_F(VulkanBindingIntegrationTest, InvalidSamplerElementsNeverWriteOrPublishDe
         parameters.AddResourceParam(*pipeline->GetShader()->GetSRDByLocation(1, 1), texture, nullptr, 0);
         parameters.AddResourceParam(*pipeline->GetShader()->GetSRDByLocation(1, 2), output, nullptr, 0);
         ASSERT_TRUE(state.SetShaderParameters(parameters));
-        HeapVector<VkDescriptorSet> sets;
-        HeapVector<uint32_t>        offsets;
-        uint32_t                    first = 0;
-        ReviewWriteObserver::calls        = 0;
-        EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+        const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
+        ReviewWriteObserver::calls                                 = 0;
+        EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
         EXPECT_EQ(ReviewWriteObserver::calls, 0u);
-        EXPECT_TRUE(sets.empty());
+        EXPECT_TRUE(resolved.sets.empty());
         RHIBatchedShaderParameters corrected;
         corrected.AddResourceParam(*pipeline->GetShader()->GetSRDByLocation(1, 0), sampler, nullptr, 0);
         ASSERT_TRUE(state.SetShaderParameters(corrected));
-        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
-        EXPECT_EQ(first, 1u);
-        ASSERT_EQ(sets.size(), 1u);
-        EXPECT_NE(sets[0], VK_NULL_HANDLE);
+        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
+        EXPECT_EQ(resolved.firstSet, 1u);
+        ASSERT_EQ(resolved.sets.size(), 1u);
+        EXPECT_NE(resolved.sets[0], VK_NULL_HANDLE);
         // The second valid set may reuse the first valid content-cache entry.
         EXPECT_EQ(ReviewWriteObserver::calls, scenario == 0 ? 1u : 0u);
     }
@@ -946,27 +939,25 @@ TEST_F(VulkanBindingIntegrationTest, DescriptorUsagesRejectBeforeNativeWritesAnd
         RHIBatchedShaderParameters         parameters;
         parameters.AddResourceParam(descriptor, invalidResources[binding], auxiliary, 0);
         ASSERT_TRUE(state.SetShaderParameters(parameters));
-        HeapVector<VkDescriptorSet> sets;
-        HeapVector<uint32_t>        offsets;
-        uint32_t                    first = 0;
-        ReviewWriteObserver::calls        = 0;
-        const uint64_t inserts            = session->rhi.GetExecutionCounters().descriptorInserts;
+        const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
+        ReviewWriteObserver::calls                                 = 0;
+        const uint64_t inserts                                     = session->rhi.GetExecutionCounters().descriptorInserts;
         {
             test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> suppress(vkUpdateDescriptorSets, ReviewWriteObserver::Suppress);
-            EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+            EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
         }
         EXPECT_EQ(ReviewWriteObserver::calls, 0u);
         EXPECT_EQ(session->rhi.GetExecutionCounters().descriptorInserts, inserts);
-        EXPECT_TRUE(sets.empty());
+        EXPECT_TRUE(resolved.sets.empty());
         RHIBatchedShaderParameters corrected;
         corrected.AddResourceParam(descriptor, validResources[binding], auxiliary, 0);
         ASSERT_TRUE(state.SetShaderParameters(corrected));
         test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> observeWrites(vkUpdateDescriptorSets, ReviewWriteObserver::Update);
-        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
         EXPECT_EQ(ReviewWriteObserver::calls, 1u);
         EXPECT_EQ(session->rhi.GetExecutionCounters().descriptorInserts, inserts + 1);
-        ASSERT_EQ(sets.size(), 1u);
-        EXPECT_NE(sets[0], VK_NULL_HANDLE);
+        ASSERT_EQ(resolved.sets.size(), 1u);
+        EXPECT_NE(resolved.sets[0], VK_NULL_HANDLE);
     }
 }
 
@@ -988,22 +979,20 @@ TEST_F(VulkanBindingIntegrationTest, DescriptorRangesRejectOverLimitAndAcceptBou
         RHIBatchedShaderParameters parameters;
         parameters.AddResourceParam(*pipeline->GetShader()->GetSRDByLocation(1, binding), buffer, nullptr, 0);
         ASSERT_TRUE(state.SetShaderParameters(parameters));
-        HeapVector<VkDescriptorSet> sets;
-        HeapVector<uint32_t>        offsets;
-        uint32_t                    first = 0;
-        ReviewWriteObserver::calls        = 0;
-        const uint64_t inserts            = session->rhi.GetExecutionCounters().descriptorInserts;
-        limit                             = range - 1;
+        const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
+        ReviewWriteObserver::calls                                 = 0;
+        const uint64_t inserts                                     = session->rhi.GetExecutionCounters().descriptorInserts;
+        limit                                                      = range - 1;
         {
             test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> suppress(vkUpdateDescriptorSets, ReviewWriteObserver::Suppress);
-            EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+            EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
         }
         EXPECT_EQ(ReviewWriteObserver::calls, 0u);
         EXPECT_EQ(session->rhi.GetExecutionCounters().descriptorInserts, inserts);
-        EXPECT_TRUE(sets.empty());
+        EXPECT_TRUE(resolved.sets.empty());
         limit = range;
         test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> observeWrites(vkUpdateDescriptorSets, ReviewWriteObserver::Update);
-        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+        ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
         EXPECT_EQ(ReviewWriteObserver::calls, 1u);
         EXPECT_EQ(session->rhi.GetExecutionCounters().descriptorInserts, inserts + 1);
     }
@@ -1046,6 +1035,53 @@ TEST_F(VulkanBindingIntegrationTest, DescriptorArrayIndicesRejectBeforeMutationA
     EXPECT_FALSE(context->GetRecordingError().IsFailure());
 }
 
+TEST_F(VulkanBindingIntegrationTest, InvalidPackedValuesRejectBeforeDispatchOrBindlessRegistration)
+{
+    RHIPipeline* pipeline = Compute("descriptor_uniform.comp.spv");
+    ASSERT_NE(pipeline, nullptr);
+    const RHIShaderResourceDescriptor& uniform = *pipeline->GetShader()->GetSRDByLocation(1, 0);
+    HeapVector<uint8_t>                bytes;
+    bytes.resize(uniform.blockSize + 1);
+    RHIBatchedShaderParameters partial;
+    const uint32_t             value = 1;
+    partial.AddValueParam(uniform, value);
+
+    BindingObserver::suppressedDispatches = 0;
+    test::ScopedVulkanCall           suppressDispatch(vkCmdDispatch, BindingObserver::SuppressDispatch);
+    VulkanBindlessHeap*              heap = session->rhi.GetBindlessHeap();
+    const RHIShaderResourceParameter claim(kGlobalBindlessHeapIndex, ToUnderlying(RHIBindlessHeapType::eSampler), 0, Sampler(),
+                                           nullptr, RHIShaderResourceType::eSampler);
+    const RHIShaderValueParameter    invalid[] = {
+        {1, 0, 2, uniform.blockSize}, {1, 0, 0, uniform.blockSize + 1}, {1, 1, 0, sizeof(value)}};
+    for (const RHIShaderValueParameter& parameter : invalid)
+    {
+        context->RHIBindPipeline(pipeline);
+        context->RHISetShaderParameters(partial);
+        ASSERT_FALSE(context->GetRecordingError().IsFailure());
+        RHIShaderParameterView batch{{&parameter, 1}, bytes, {}, {}};
+        if (parameter.binding == 1 && heap->GetGlobalBindlessSet() != VK_NULL_HANDLE)
+        {
+            batch.bindlessParameters = {&claim, 1};
+            ASSERT_TRUE(heap->CanRegisterBindlessResources(batch.bindlessParameters, 0, 0));
+        }
+        context->RHISetShaderParameters(batch);
+        EXPECT_EQ(context->GetRecordingError().code, RHIErrorCode::eInvalidArgument);
+        context->RHIDispatch(1, 1, 1);
+        EXPECT_EQ(BindingObserver::suppressedDispatches, 0u);
+        if (!batch.bindlessParameters.empty())
+        {
+            EXPECT_TRUE(heap->RegisterBindlessResource(Sampler(), 0));
+        }
+        context->RHIDiscardRecording();
+    }
+
+    context->RHIBindPipeline(pipeline);
+    context->RHISetShaderParameters(partial);
+    context->RHIDispatch(1, 1, 1);
+    EXPECT_FALSE(context->GetRecordingError().IsFailure());
+    EXPECT_EQ(BindingObserver::suppressedDispatches, 1u);
+}
+
 TEST_F(VulkanBindingIntegrationTest, MisalignedUniformOffsetCannotPoisonTheOffsetIndependentCacheKey)
 {
     VulkanPipeline*                    pipeline   = static_cast<VulkanPipeline*>(Compute("descriptor_uniform.comp.spv"));
@@ -1060,30 +1096,28 @@ TEST_F(VulkanBindingIntegrationTest, MisalignedUniformOffsetCannotPoisonTheOffse
     ReviewWriteObserver::original = vkUpdateDescriptorSets;
     ReviewWriteObserver::calls    = 0;
     test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> observeWrites(vkUpdateDescriptorSets, ReviewWriteObserver::Update);
-    HeapVector<VkDescriptorSet>                        sets;
-    HeapVector<uint32_t>                               offsets;
-    uint32_t                                           first = 0;
-    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+    const VulkanDescriptorSetState::ResolvedBindings&  resolved = state.GetResolvedBindings();
+    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
     EXPECT_EQ(ReviewWriteObserver::calls, 0u);
     RHIBatchedShaderParameters corrected;
     corrected.AddResourceParam(descriptor, uniform, nullptr, 0, 0);
     ASSERT_TRUE(state.SetShaderParameters(corrected));
-    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
     EXPECT_EQ(ReviewWriteObserver::calls, 1u);
-    EXPECT_EQ(first, 1u);
-    ASSERT_EQ(sets.size(), 1u);
-    EXPECT_NE(sets[0], VK_NULL_HANDLE);
-    const VkDescriptorSet cached = sets[0];
+    EXPECT_EQ(resolved.firstSet, 1u);
+    ASSERT_EQ(resolved.sets.size(), 1u);
+    EXPECT_NE(resolved.sets[0], VK_NULL_HANDLE);
+    const VkDescriptorSet cached = resolved.sets[0];
 
     // A dirty cache hit still validates offsets, without issuing another write.
     ASSERT_TRUE(state.SetShaderParameters(parameters));
-    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
     EXPECT_EQ(ReviewWriteObserver::calls, 1u);
-    EXPECT_TRUE(sets.empty());
+    EXPECT_TRUE(resolved.sets.empty());
     ASSERT_TRUE(state.SetShaderParameters(corrected));
-    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
-    ASSERT_EQ(sets.size(), 1u);
-    EXPECT_EQ(sets[0], cached);
+    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
+    ASSERT_EQ(resolved.sets.size(), 1u);
+    EXPECT_EQ(resolved.sets[0], cached);
     EXPECT_EQ(ReviewWriteObserver::calls, 1u);
 }
 
@@ -1111,10 +1145,8 @@ TEST_F(VulkanBindingIntegrationTest, BottomLevelStructureCannotFillTopLevelDescr
     ReviewWriteObserver::original = vkUpdateDescriptorSets;
     ReviewWriteObserver::calls    = 0;
     test::ScopedVulkanCall<PFN_vkUpdateDescriptorSets> observeWrites(vkUpdateDescriptorSets, ReviewWriteObserver::Update);
-    HeapVector<VkDescriptorSet>                        sets;
-    HeapVector<uint32_t>                               offsets;
-    uint32_t                                           first = 0;
-    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+
+    EXPECT_FALSE(state.FlushPendingDescriptorWrites(context));
     EXPECT_EQ(ReviewWriteObserver::calls, 0u);
 }
 
@@ -1449,18 +1481,14 @@ TEST_F(VulkanBindingIntegrationTest, UniformElementOffsetsFollowBindingOrderAndR
 
     state.SetShaderParameters(parameters);
 
-    HeapVector<VkDescriptorSet> sets;
+    const VulkanDescriptorSetState::ResolvedBindings& resolved = state.GetResolvedBindings();
 
-    HeapVector<uint32_t> offsets;
+    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
 
-    uint32_t first = 0;
+    ASSERT_EQ(resolved.firstSet, test::kLocalResourceSet);
+    ASSERT_EQ(resolved.sets.size(), 1u);
 
-    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
-
-    ASSERT_EQ(first, test::kLocalResourceSet);
-    ASSERT_EQ(sets.size(), 1u);
-
-    const VkDescriptorSet original = sets[0];
+    const VkDescriptorSet original = resolved.sets[0];
 
     RHIBatchedShaderParameters changed;
 
@@ -1468,15 +1496,15 @@ TEST_F(VulkanBindingIntegrationTest, UniformElementOffsetsFollowBindingOrderAndR
 
     state.SetShaderParameters(changed);
 
-    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context, sets, first, offsets));
+    ASSERT_TRUE(state.FlushPendingDescriptorWrites(context));
 
-    ASSERT_EQ(first, test::kLocalResourceSet);
-    ASSERT_EQ(sets.size(), 1u);
+    ASSERT_EQ(resolved.firstSet, test::kLocalResourceSet);
+    ASSERT_EQ(resolved.sets.size(), 1u);
 
-    EXPECT_EQ(sets[0], original);
+    EXPECT_EQ(resolved.sets[0], original);
 
-    EXPECT_EQ((std::vector<uint32_t>(offsets.begin(), offsets.end())),
-              (std::vector<uint32_t>{alignment * 3, alignment, alignment * 2, alignment * 2}));
+    const uint32_t expectedOffsets[] = {alignment * 3, alignment, alignment * 2, alignment * 2};
+    EXPECT_TRUE(std::ranges::equal(resolved.offsets, expectedOffsets));
 
     context->RHISetShaderParameters(parameters);
 
@@ -1490,9 +1518,10 @@ TEST_F(VulkanBindingIntegrationTest, UniformElementOffsetsFollowBindingOrderAndR
 
     SubmitAndWait();
 
-    const uint32_t* values = reinterpret_cast<const uint32_t*>(output->Map());
+    const uint32_t* values          = reinterpret_cast<const uint32_t*>(output->Map());
 
-    EXPECT_EQ((std::vector<uint32_t>(values, values + 4)), (std::vector<uint32_t>{13, 11, 12, 12}));
+    const uint32_t expectedValues[] = {13, 11, 12, 12};
+    EXPECT_TRUE(std::ranges::equal(std::span(values, 4), expectedValues));
 
     output->Unmap();
 }

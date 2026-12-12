@@ -56,6 +56,7 @@ protected:
     {
         VkQueue     queue;
         VkSemaphore timeline;
+        uint64_t    serial;
     };
 
     // Each group copies the previous group's output, so a reversed submission leaves stale data.
@@ -84,7 +85,9 @@ protected:
         for (uint32_t i = 0; i < count; ++i)
         {
             // The logical wrapper's timeline is the last signal of each submit info.
-            submissions.push_back({queue, infos[i].pSignalSemaphores[infos[i].signalSemaphoreCount - 1]});
+            const VkTimelineSemaphoreSubmitInfo* timeline = static_cast<const VkTimelineSemaphoreSubmitInfo*>(infos[i].pNext);
+            const uint32_t                       last     = infos[i].signalSemaphoreCount - 1;
+            submissions.push_back({queue, infos[i].pSignalSemaphores[last], timeline->pSignalSemaphoreValues[last]});
         }
 
         return submitCalls == failSubmitAt ? VK_ERROR_OUT_OF_HOST_MEMORY : originalSubmit(queue, count, infos, fence);
@@ -118,18 +121,7 @@ protected:
 
         readback = Buffer(RHIBufferAllocateType::eCPURead);
 
-        for (uint32_t i = 0; i < bytes.size(); ++i)
-        {
-            bytes[i] = uint8_t(i * 3 + 7);
-        }
-
-        uint8_t* mapped = source->Map();
-
-        ASSERT_NE(mapped, nullptr);
-
-        std::memcpy(mapped, bytes.data(), bytes.size());
-
-        source->Unmap();
+        ASSERT_NO_FATAL_FAILURE(WriteSource(0));
 
         originalSubmit = vkQueueSubmit;
 
@@ -198,6 +190,18 @@ protected:
         info.usageFlags.SetFlags(RHIBufferUsageFlagBits::eTransferSrcBuffer, RHIBufferUsageFlagBits::eTransferDstBuffer);
 
         return executor->CreateBuffer(info);
+    }
+
+    void WriteSource(uint8_t seed)
+    {
+        uint8_t* mapped = source->Map();
+        ASSERT_NE(mapped, nullptr);
+        for (uint32_t i = 0; i < bytes.size(); ++i)
+        {
+            bytes[i] = static_cast<uint8_t>(i * 3 + seed);
+        }
+        std::memcpy(mapped, bytes.data(), bytes.size());
+        source->Unmap();
     }
 
     // A native submission on the shared VkQueue reveals its wrapper only through this timeline.
@@ -286,22 +290,40 @@ protected:
         }
     }
 
-    void VerifyChain(std::span<const RHICommandContextType> queues)
+    RHISubmissionResult SubmitDirect(CopyChain& chain)
     {
+        HeapVector<RHICommandList*> lists;
+        for (const RHICommandListPtr& list : chain.lists)
+        {
+            lists.push_back(list.get());
+        }
+        test::ScopedVulkanCall submitHook(vkQueueSubmit, &Submit);
+        return executor->SubmitCommandLists(lists);
+    }
+
+    void VerifyChain(std::span<const RHICommandContextType> queues, bool direct)
+    {
+        // A skipped copy must not pass with the previous path's readback.
+        ASSERT_NO_FATAL_FAILURE(WriteSource(direct ? 7 : 19));
         CopyChain chain;
 
         BuildChain(queues, chain);
 
-        RHIBatchResult result;
-
+        submissions.clear();
+        if (direct)
         {
-            test::ScopedVulkanCall<PFN_vkQueueSubmit> submitHook(vkQueueSubmit, &Submit);
-
-            result = executor->SubmitGroups(chain.groups, chain.state);
+            ASSERT_EQ(SubmitDirect(chain), RHISubmissionResult::eSuccess);
+            ASSERT_EQ(submissions.size(), queues.size());
+            for (size_t i = 0; i < chain.lists.size(); ++i)
+            {
+                EXPECT_EQ(chain.lists[i]->GetSubmittedSerial(), submissions[i].serial) << i;
+            }
         }
-
-        ASSERT_EQ(result.submission, RHISubmissionResult::eSuccess);
-
+        else
+        {
+            test::ScopedVulkanCall submitHook(vkQueueSubmit, &Submit);
+            ASSERT_EQ(executor->SubmitGroups(chain.groups, chain.state).submission, RHISubmissionResult::eSuccess);
+        }
         ExpectNativeOrder(queues);
 
         executor->WaitDeviceIdle();
@@ -332,7 +354,8 @@ TEST_P(VulkanAliasedQueueIntegrationTest, TransferProducerPrecedesComputeConsume
 {
     const RHICommandContextType queues[] = {RHICommandContextType::eTransfer, RHICommandContextType::eAsyncCompute};
 
-    VerifyChain(MakeVecView(queues, 2));
+    ASSERT_NO_FATAL_FAILURE(VerifyChain(queues, true));
+    VerifyChain(queues, false);
 }
 
 TEST_P(VulkanAliasedQueueIntegrationTest, ComputeTransferComputeKeepsInputOrderOnTheNativeQueue)
@@ -340,7 +363,40 @@ TEST_P(VulkanAliasedQueueIntegrationTest, ComputeTransferComputeKeepsInputOrderO
     const RHICommandContextType queues[] = {RHICommandContextType::eAsyncCompute, RHICommandContextType::eTransfer,
                                             RHICommandContextType::eAsyncCompute};
 
-    VerifyChain(MakeVecView(queues, 3));
+    ASSERT_NO_FATAL_FAILURE(VerifyChain(queues, true));
+    VerifyChain(queues, false);
+}
+
+TEST_P(VulkanAliasedQueueIntegrationTest, InvalidLaterListRejectsEntireDirectSpan)
+{
+    const RHICommandContextType queues[] = {RHICommandContextType::eTransfer, RHICommandContextType::eAsyncCompute};
+    CopyChain                   chain;
+    BuildChain(queues, chain);
+    chain.lists.back()->SetPushConstants(nullptr, nullptr, 0, 0);
+
+    EXPECT_EQ(SubmitDirect(chain), RHISubmissionResult::eRejected);
+    EXPECT_EQ(submitCalls, 0u);
+    EXPECT_EQ(chain.lists[0]->GetSubmittedSerial(), 0u);
+    EXPECT_EQ(chain.lists[1]->GetSubmittedSerial(), 0u);
+    VerifyChain(queues, true);
+}
+
+TEST_P(VulkanAliasedQueueIntegrationTest, DirectRejectionAfterAcceptanceStopsAtSecondRun)
+{
+    const RHICommandContextType queues[] = {RHICommandContextType::eTransfer, RHICommandContextType::eAsyncCompute,
+                                            RHICommandContextType::eTransfer};
+    CopyChain                   chain;
+    BuildChain(queues, chain);
+    failSubmitAt = 2;
+    ASSERT_EQ(SubmitDirect(chain), RHISubmissionResult::eFatal);
+    ASSERT_EQ(submitCalls, 2u);
+    ExpectNativeOrder(MakeVecView(queues, 2));
+    ASSERT_EQ(submissions.size(), 2u);
+    EXPECT_EQ(chain.lists[0]->GetSubmittedSerial(), submissions[0].serial);
+    EXPECT_EQ(chain.lists[1]->GetSubmittedSerial(), 0u);
+    EXPECT_EQ(chain.lists[2]->GetSubmittedSerial(), 0u);
+    EXPECT_TRUE(executor->AreSubmissionsBlocked());
+    executor->WaitDeviceIdle();
 }
 
 TEST_P(VulkanAliasedQueueIntegrationTest, RejectedSecondRunKeepsTheAcceptedPrefix)

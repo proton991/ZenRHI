@@ -2,7 +2,7 @@
 #include "ZenRHI/Vulkan/VulkanSurface.h"
 #include "Vulkan/VulkanViewport.h"
 #include "ZenRHI/RHICommandList.h"
-#include "ZenFoundation/Utils/Mutex.h"
+#include <utility>
 #include "ZenRHI/RHIDeviceDesc.h"
 #include "Vulkan/VulkanTexture.h"
 #include "Vulkan/VulkanCommandList.h"
@@ -105,20 +105,20 @@ bool VulkanViewport::CreateSwapchain(VulkanSwapchainRecreateInfo* pRecreateInfo)
 
     m_recreationError = {};
 
-    m_suspended       = m_width == 0 || m_height == 0;
-
-    if (!m_suspended)
+    if (m_width != 0 && m_height != 0)
     {
-        m_pSwapchain      = ZEN_NEW() VulkanSwapchain(m_pDevice, m_width, m_height, m_enableVSync, pRecreateInfo);
+        VulkanSwapchain* swapchain = ZEN_NEW() VulkanSwapchain(m_pDevice, m_width, m_height, m_enableVSync, pRecreateInfo);
+        {
+            std::lock_guard<std::mutex> lock(m_surfaceMutex);
+            m_pSwapchain = swapchain;
+        }
 
         ready             = static_cast<bool>(m_pSwapchain->GetStatus());
 
         m_recreationError = m_pSwapchain->GetStatus().error;
 
         // No images means the surface has no presentable extent yet.
-        m_suspended = m_pSwapchain->GetNumSwapchainImages() == 0;
-
-        if (!m_suspended && ready)
+        if (ready && m_pSwapchain->GetNumSwapchainImages() != 0)
         {
             const VkExtent2D extent = m_pSwapchain->GetExtent();
 
@@ -130,6 +130,10 @@ bool VulkanViewport::CreateSwapchain(VulkanSwapchainRecreateInfo* pRecreateInfo)
             // transition is recorded by PrepareForPresent after acquisition, with a semaphore
             // wait before CopyBackBufferToSwapchainImage overwrites the entire image.
             ready = CreateBackBuffers();
+            if (ready)
+            {
+                m_state.store(PresentationState::eReady, std::memory_order_release);
+            }
         }
     }
 
@@ -227,15 +231,18 @@ bool VulkanViewport::CreateBackBuffers()
 
 void VulkanViewport::DestroySwapchain(VulkanSwapchainRecreateInfo* pRecreateInfo)
 {
+    m_state.store(PresentationState::eSuspended, std::memory_order_release);
     m_pDevice->WaitForIdle();
 
-    if (m_pSwapchain != nullptr)
+    VulkanSwapchain* swapchain = nullptr;
     {
-        m_pSwapchain->Destroy(m_pDevice->GetRHI()->AreSubmissionsBlocked() ? nullptr : pRecreateInfo);
-
-        ZEN_DELETE(m_pSwapchain);
-
-        m_pSwapchain = nullptr;
+        std::lock_guard<std::mutex> lock(m_surfaceMutex);
+        swapchain = std::exchange(m_pSwapchain, nullptr);
+    }
+    if (swapchain != nullptr)
+    {
+        swapchain->Destroy(m_pDevice->GetRHI()->AreSubmissionsBlocked() ? nullptr : pRecreateInfo);
+        ZEN_DELETE(swapchain);
     }
 
     m_presentSignalGeneration = 0;
@@ -268,7 +275,7 @@ bool VulkanViewport::BeginResize(uint32_t width, uint32_t height, VulkanSwapchai
     else if (width == 0 || height == 0)
     {
         // Preserve the last usable backbuffers while the window is minimized.
-        m_suspended = true;
+        m_state.store(PresentationState::eSuspended, std::memory_order_release);
     }
     else
     {
@@ -312,8 +319,6 @@ bool VulkanViewport::FinishResize(VulkanSwapchainRecreateInfo* recreateInfo, RHI
     {
         DestroySwapchain(nullptr);
 
-        m_suspended    = true;
-
         replaceSurface = !surfaceError.IsFailure() && m_recreationError.nativeCode == VK_ERROR_SURFACE_LOST_KHR
                       && !m_pDevice->GetRHI()->AreSubmissionsBlocked();
         if (!replaceSurface)
@@ -335,7 +340,7 @@ bool VulkanViewport::FinishResize(VulkanSwapchainRecreateInfo* recreateInfo, RHI
 
 bool VulkanViewport::TryAcquireNextImage()
 {
-    const bool usable = !m_suspended && m_pSwapchain != nullptr;
+    const bool usable = m_state.load(std::memory_order_relaxed) != PresentationState::eSuspended;
 
     // A rejected presentation-copy submission did not consume the acquire semaphore.
     // Retry the already acquired image instead of leaking another swapchain acquisition.
@@ -344,6 +349,7 @@ bool VulkanViewport::TryAcquireNextImage()
         VulkanSemaphore* semaphore = nullptr;
 
         m_pSwapchain->AcquireNextImage(&semaphore);
+        PublishRecreationState();
     }
 
     return usable && m_pSwapchain->GetAcquiredImageIndex() >= 0;
@@ -479,7 +485,7 @@ RHIPresentResult VulkanViewport::Present()
         m_presentResult = {RHISurfaceOutcome::eFailed, RHIPresentAcceptance::eNotAttempted,
                            m_pDevice->GetRHI()->GetTerminalError()};
     }
-    else if (!m_suspended && m_pSwapchain != nullptr)
+    else if (m_state.load(std::memory_order_relaxed) != PresentationState::eSuspended)
     {
         if (m_presentAcquiredFailed)
         {
@@ -501,6 +507,7 @@ RHIPresentResult VulkanViewport::Present()
                 m_pSwapchain->MarkAcquireSemaphoreSubmitted(serial);
 
                 m_pSwapchain->Present(semaphore);
+                PublishRecreationState();
 
                 m_presentResult           = m_pSwapchain->GetPresentResult();
 
@@ -526,17 +533,22 @@ RHIStatus VulkanViewport::PrepareForPresent(RHICommandList* commands)
     return {error};
 }
 
+void VulkanViewport::PublishRecreationState()
+{
+    m_state.store(m_pSwapchain->NeedsRecreation() ? PresentationState::eRecreate : PresentationState::eReady,
+                  std::memory_order_release);
+}
+
 bool VulkanViewport::NeedsRecreation() const
 {
-    // The swapchain belongs to the RHI thread; other threads wait for the answer there.
-    return m_pDevice->GetRHI()->GetRuntime().thread.Invoke(
-        [this] { return m_suspended || (m_pSwapchain != nullptr && m_pSwapchain->NeedsRecreation()); });
+    return m_state.load(std::memory_order_acquire) != PresentationState::eReady;
 }
 
 bool VulkanViewport::CanRecreate() const
 {
-    // The surface query runs on the RHI thread; other threads wait for the answer there.
+    // Take the lock inside the invocation so a queued resize can finish first.
     return m_pDevice->GetRHI()->GetRuntime().thread.Invoke([this] {
+        std::lock_guard<std::mutex> lock(m_surfaceMutex);
         return m_pSwapchain == nullptr || m_pSwapchain->GetNumSwapchainImages() != 0 || m_pSwapchain->HasPresentableExtent();
     });
 }

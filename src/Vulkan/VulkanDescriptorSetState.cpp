@@ -297,7 +297,19 @@ bool VulkanDescriptorSetState::SetShaderParameters(RHIShaderParameterView parame
 
     for (const RHIShaderValueParameter& parameter : parameters.GetValueParams())
     {
-        valid &= parameter.set < m_setStates.size();
+        const RHIShaderResourceDescriptor* descriptor =
+            valid && parameter.set < m_setStates.size()
+                ? m_pPipeline->GetShader()->GetSRDByLocation(parameter.set, parameter.binding)
+                : nullptr;
+        if (descriptor == nullptr || descriptor->type != RHIShaderResourceType::eUniformBuffer || descriptor->bindless
+            || descriptor->arraySize != 1 || parameter.byteSize > descriptor->blockSize
+            || parameters.GetValueBytes(parameter).empty())
+        {
+            ZEN_RHI_LOG_ERROR("Invalid packed uniform value at set {}, binding {} ({} bytes)", parameter.set, parameter.binding,
+                              parameter.byteSize);
+            valid = false;
+            break;
+        }
     }
 
     for (const RHIShaderResourceParameter& parameter : parameters.GetResourceParams())
@@ -318,10 +330,9 @@ bool VulkanDescriptorSetState::SetShaderParameters(RHIShaderParameterView parame
         {
             const std::span<const uint8_t> bytes = parameters.GetValueBytes(parameter);
 
-            if (!bytes.empty())
-            {
-                SetPackedValueParameter(parameter.set, parameter.binding, parameter.byteSize, bytes.data());
-            }
+            PackedValueBufferState& packed       = FindOrAddPackedValueBuffer(parameter.set, parameter.binding);
+            std::memcpy(packed.bytes.data(), bytes.data(), bytes.size());
+            packed.dirty = true;
         }
 
         for (const RHIShaderResourceParameter& parameter : parameters.GetResourceParams())
@@ -341,10 +352,7 @@ bool VulkanDescriptorSetState::SetShaderParameters(RHIShaderParameterView parame
     return m_parametersValid;
 }
 
-RHIStatus VulkanDescriptorSetState::FlushPendingDescriptorWrites(VulkanCommandListContext*    pContext,
-                                                                 HeapVector<VkDescriptorSet>& outDescriptorSets,
-                                                                 uint32_t&                    outFirstSet,
-                                                                 HeapVector<uint32_t>&        outDynamicOffsets)
+RHIStatus VulkanDescriptorSetState::FlushPendingDescriptorWrites(VulkanCommandListContext* pContext)
 {
     bool      valid = m_parametersValid && pContext != nullptr && m_pPipeline != nullptr;
     RHIStatus status{valid ? RHIError{}
@@ -385,36 +393,22 @@ RHIStatus VulkanDescriptorSetState::FlushPendingDescriptorWrites(VulkanCommandLi
             reuse &= !value.dirty;
         }
 
-        if (reuse)
+        if (!reuse)
         {
-            outDescriptorSets = m_resolvedSets;
+            m_resolved.sets.clear();
 
-            outDynamicOffsets = m_resolvedOffsets;
+            m_resolved.offsets.clear();
 
-            outFirstSet       = m_resolvedFirstSet;
-        }
-        else
-        {
-            outDescriptorSets.clear();
+            m_resolved.firstSet = 0;
 
-            outDynamicOffsets.clear();
-
-            outFirstSet = 0;
-
-            status      = FlushPackedValueBuffers();
-            valid       = static_cast<bool>(status);
+            status              = FlushPackedValueBuffers();
+            valid               = static_cast<bool>(status);
 
             if (valid)
             {
-                status = BuildDescriptorSetList(pContext, outDescriptorSets, outFirstSet, outDynamicOffsets);
+                status = BuildDescriptorSetList(pContext, m_resolved.sets, m_resolved.firstSet, m_resolved.offsets);
                 valid  = static_cast<bool>(status);
             }
-
-            m_resolvedSets           = outDescriptorSets;
-
-            m_resolvedOffsets        = outDynamicOffsets;
-
-            m_resolvedFirstSet       = outFirstSet;
 
             m_lastContext            = pContext;
 
@@ -426,11 +420,11 @@ RHIStatus VulkanDescriptorSetState::FlushPendingDescriptorWrites(VulkanCommandLi
 
     if (!valid)
     {
-        outDescriptorSets.clear();
+        m_resolved.sets.clear();
 
-        outDynamicOffsets.clear();
+        m_resolved.offsets.clear();
 
-        outFirstSet              = 0;
+        m_resolved.firstSet      = 0;
 
         m_lastWorkloadGeneration = 0;
     }
@@ -898,31 +892,6 @@ void VulkanDescriptorSetState::AppendDynamicOffsetsForSet(uint32_t setIdx, HeapV
     }
 }
 
-void VulkanDescriptorSetState::SetPackedValueParameter(uint32_t       setIdx,
-                                                       uint32_t       bindingIdx,
-                                                       uint32_t       byteSize,
-                                                       const uint8_t* pData)
-{
-    ZEN_RHI_VERIFY(pData != nullptr);
-
-    if (pData != nullptr && byteSize > 0)
-    {
-        PackedValueBufferState* pBufferState = FindOrAddPackedValueBuffer(setIdx, bindingIdx);
-
-        if (pBufferState != nullptr)
-        {
-            if (pBufferState->bytes.size() < byteSize)
-            {
-                pBufferState->bytes.resize(byteSize);
-            }
-
-            std::memcpy(pBufferState->bytes.data(), pData, byteSize);
-
-            pBufferState->dirty = true;
-        }
-    }
-}
-
 RHIStatus VulkanDescriptorSetState::FlushPackedValueBuffers()
 {
     VulkanUniformRing* pAllocator = m_pRHI->GetUniformRing();
@@ -1005,7 +974,7 @@ RHIStatus VulkanDescriptorSetState::FlushPackedValueBuffers()
     return status;
 }
 
-VulkanDescriptorSetState::PackedValueBufferState* VulkanDescriptorSetState::FindOrAddPackedValueBuffer(uint32_t setIdx,
+VulkanDescriptorSetState::PackedValueBufferState& VulkanDescriptorSetState::FindOrAddPackedValueBuffer(uint32_t setIdx,
                                                                                                        uint32_t bindingIdx)
 {
     PackedValueBufferState* pBufferState = nullptr;
@@ -1024,28 +993,14 @@ VulkanDescriptorSetState::PackedValueBufferState* VulkanDescriptorSetState::Find
     {
         const RHIShaderResourceDescriptor* pSRD = m_pPipeline->GetShader()->GetSRDByLocation(setIdx, bindingIdx);
 
-        if (pSRD == nullptr || pSRD->type != RHIShaderResourceType::eUniformBuffer || pSRD->arraySize != 1 || pSRD->bindless)
-        {
-            m_parametersValid = false;
-
-            ZEN_RHI_LOG_ERROR("Packed uniform values require a single uniform-buffer descriptor");
-        }
-        else
-        {
-            PackedValueBufferState& bufferState = m_packedValueBuffers.emplace_back();
-
-            bufferState.setIdx                  = setIdx;
-
-            bufferState.bindingIdx              = bindingIdx;
-
-            bufferState.blockSize               = pSRD->blockSize;
-
-            bufferState.bytes.resize(pSRD->blockSize);
-
-            pBufferState = &bufferState;
-        }
+        // All values in this batch were checked against their reflected blocks before any mutation.
+        pBufferState             = &m_packedValueBuffers.emplace_back();
+        pBufferState->setIdx     = setIdx;
+        pBufferState->bindingIdx = bindingIdx;
+        pBufferState->blockSize  = pSRD->blockSize;
+        pBufferState->bytes.resize(pSRD->blockSize);
     }
 
-    return pBufferState;
+    return *pBufferState;
 }
 } // namespace zen

@@ -695,7 +695,8 @@ RHIError VulkanRHI::SelectGPU(std::vector<RHIAdapterInfo>* adapters)
     return error;
 }
 
-VulkanRHI::VulkanRHI(const RHIDeviceDesc& desc) : m_desc(desc), m_resourceAllocator(ZEN_DEFAULT_PAGESIZE, false)
+// In inline mode the last reference can return storage on any thread, concurrently with creation.
+VulkanRHI::VulkanRHI(const RHIDeviceDesc& desc) : m_desc(desc), m_resourceAllocator(ZEN_DEFAULT_PAGESIZE, true)
 {
     bool unclaimed              = false;
     m_executionCounters.enabled = desc.ExecutionCountersEnabled();
@@ -744,13 +745,15 @@ uint64_t VulkanRHI::GetNativeObject(RHINativeObject object) const
 
 IRHICommandContext* VulkanRHI::GetCommandContext(RHICommandContextType contextType)
 {
-    VulkanCommandListContext* context = ZEN_NEW() VulkanCommandListContext(contextType, m_pDevice);
-
-    if (!context->IsValid())
+    VulkanCommandListContext* context = nullptr;
+    if (contextType < RHICommandContextType::eMax)
     {
-        ZEN_DELETE(context);
-
-        context = nullptr;
+        context = ZEN_NEW() VulkanCommandListContext(contextType, m_pDevice);
+        if (!context->IsValid())
+        {
+            ZEN_DELETE(context);
+            context = nullptr;
+        }
     }
 
     return context;

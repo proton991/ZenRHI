@@ -9,7 +9,6 @@ namespace zen
 {
 TEST(VulkanValidationTest, OverlappingBufferClears)
 {
-    // Engine test mains install no counter; this probe counts under its own.
     test::ScopedValidationCounter counting;
     test::VulkanSession           session;
     RHIBufferCreateInfo           desc{};
@@ -25,6 +24,8 @@ TEST(VulkanValidationTest, OverlappingBufferClears)
     poolInfo.queueFamilyIndex = session.rhi.GetDevice()->GetGfxQueue()->GetFamilyIndex();
     VkCommandPool pool{};
     ASSERT_EQ(vkCreateCommandPool(device, &poolInfo, nullptr, &pool), VK_SUCCESS);
+    test::ValidationCounter& counter = test::ValidationCounter::Get();
+    constexpr const char*    hazard  = "SYNC-HAZARD-WRITE-AFTER-WRITE";
     for (bool corrected : {false, true})
     {
         VkCommandBufferAllocateInfo allocate{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -35,9 +36,10 @@ TEST(VulkanValidationTest, OverlappingBufferClears)
         ASSERT_EQ(vkAllocateCommandBuffers(device, &allocate, &cmd), VK_SUCCESS);
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         ASSERT_EQ(vkBeginCommandBuffer(cmd, &begin), VK_SUCCESS);
-        const uint64_t before   = test::ValidationCounter::Get().Count(RHIMessageSeverity::eError);
-        const uint64_t warnings = test::ValidationCounter::Get().Count(RHIMessageSeverity::eWarning);
-        const uint64_t info     = test::ValidationCounter::Get().Count(RHIMessageSeverity::eInfo);
+        const uint64_t errors   = counter.Count(RHIMessageSeverity::eError);
+        const uint64_t hazards  = counter.Count(RHIMessageSeverity::eError, hazard);
+        const uint64_t warnings = counter.Count(RHIMessageSeverity::eWarning);
+        const uint64_t info     = counter.Count(RHIMessageSeverity::eInfo);
         vkCmdFillBuffer(cmd, native, 0, 64, 1);
         if (corrected)
         {
@@ -49,10 +51,11 @@ TEST(VulkanValidationTest, OverlappingBufferClears)
         }
         vkCmdFillBuffer(cmd, native, 0, 64, 2);
         EXPECT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
-        EXPECT_EQ(test::ValidationCounter::Get().Count(RHIMessageSeverity::eError) - before, corrected ? 0u : 1u);
-        EXPECT_EQ(test::ValidationCounter::Get().Count(RHIMessageSeverity::eError, "SYNC-HAZARD-WRITE-AFTER-WRITE"), 1u);
-        EXPECT_EQ(test::ValidationCounter::Get().Count(RHIMessageSeverity::eWarning), warnings);
-        EXPECT_EQ(test::ValidationCounter::Get().Count(RHIMessageSeverity::eInfo), info);
+        const uint64_t expected = corrected ? 0u : 1u;
+        EXPECT_EQ(counter.Count(RHIMessageSeverity::eError) - errors, expected);
+        EXPECT_EQ(counter.Count(RHIMessageSeverity::eError, hazard) - hazards, expected);
+        EXPECT_EQ(counter.Count(RHIMessageSeverity::eWarning), warnings);
+        EXPECT_EQ(counter.Count(RHIMessageSeverity::eInfo), info);
         vkFreeCommandBuffers(device, pool, 1, &cmd);
     }
     vkDestroyCommandPool(device, pool, nullptr);

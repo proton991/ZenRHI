@@ -5,6 +5,7 @@
 #include "VulkanHeaders.h"
 #include "ZenFoundation/Templates/HeapVector.h"
 #include "ZenFoundation/Templates/Queue.h"
+#include "ZenFoundation/Templates/SmallVector.h"
 
 namespace zen
 {
@@ -76,24 +77,27 @@ public:
     }
 
 private:
+    // Most logical runs contain only a few lists. Larger batches reserve their full storage before linking native pointers.
+    static constexpr size_t kInlineSubmitCount = 4;
+
     struct WorkloadMergeResult
     {
-        HeapVector<VulkanWorkload*> workloadsToSubmit;
-        size_t                      totalWaitSemaphoreCount{0};
-        size_t                      totalSignalSemaphoreCount{0};
-        size_t                      totalCommandBufferCount{0};
+        SmallVector<VulkanWorkload*, kInlineSubmitCount> workloadsToSubmit;
+        size_t                                           totalWaitSemaphoreCount{0};
+        size_t                                           totalSignalSemaphoreCount{0};
+        size_t                                           totalCommandBufferCount{0};
     };
 
     struct TimelineSubmitBatch
     {
-        HeapVector<VkSubmitInfo>                  submitInfos;
-        HeapVector<VkTimelineSemaphoreSubmitInfo> timelineSubmitInfos;
-        HeapVector<VkCommandBuffer>               commandBuffers;
-        HeapVector<VkSemaphore>                   waitSemaphores;
-        HeapVector<VkSemaphore>                   signalSemaphores;
-        HeapVector<VkPipelineStageFlags>          waitStageMasks;
-        HeapVector<uint64_t>                      waitSemaphoreValues;
-        HeapVector<uint64_t>                      signalSemaphoreValues;
+        SmallVector<VkSubmitInfo, kInlineSubmitCount>                  submitInfos;
+        SmallVector<VkTimelineSemaphoreSubmitInfo, kInlineSubmitCount> timelineSubmitInfos;
+        SmallVector<VkCommandBuffer, kInlineSubmitCount>               commandBuffers;
+        SmallVector<VkSemaphore, kInlineSubmitCount>                   waitSemaphores;
+        SmallVector<VkSemaphore, kInlineSubmitCount>                   signalSemaphores;
+        SmallVector<VkPipelineStageFlags, kInlineSubmitCount>          waitStageMasks;
+        SmallVector<uint64_t, kInlineSubmitCount>                      waitSemaphoreValues;
+        SmallVector<uint64_t, kInlineSubmitCount>                      signalSemaphoreValues;
     };
 
     static bool CanMergeWorkloads(const VulkanWorkload* pPreviousWorkload, const VulkanWorkload* pCurrentWorkload);
@@ -101,7 +105,7 @@ private:
 
     RHISubmissionResult SubmitWorkloads(uint64_t& serial);
 
-    void MergeWorkloads(const HeapVector<VulkanWorkload*>& workloadsToSubmit, WorkloadMergeResult& outMergeResult);
+    void MergeWorkloads(std::span<VulkanWorkload* const> workloadsToSubmit, WorkloadMergeResult& outMergeResult);
 
     void BuildTimelineSubmitBatch(const WorkloadMergeResult& mergeResult, TimelineSubmitBatch& outSubmitBatch);
 

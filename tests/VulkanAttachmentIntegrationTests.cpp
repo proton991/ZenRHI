@@ -837,7 +837,16 @@ TEST_P(VulkanInvalidAttachmentTest, RejectsInvalidLayoutBeforeRecordingRendering
         case 7: layout.colorRenderTargets[0].format = DataFormat::eR8G8B8A8SRGB; break;
         case 8: layout.colorRenderTargets[0].pTexture = Texture(); break;
         case 9: layout.colorRenderTargets[0].numSamples = SampleCount::e4; break;
-        case 10: layout.numColorRenderTargets = MAX_NUM_COLOR_ATTACHMENTS + 1; break;
+        case 10:
+        {
+            layout.numColorRenderTargets = MAX_NUM_COLOR_ATTACHMENTS + 1;
+            RHICommandListPtr list(RHICommandList::Create(session->rhi.GetCommandContext(RHICommandContextType::eGraphics)));
+            list->BeginRendering(&layout);
+            RHICommandList* lists[] = {list.get()};
+            EXPECT_EQ(session->rhi.SubmitCommandLists(lists), RHISubmissionResult::eRejected);
+            EXPECT_EQ(session->rhi.GetLastSubmissionError().code, RHIErrorCode::eInvalidArgument);
+            break;
+        }
         case 11: layout.colorRenderTargets[0].pTexture = nullptr; break;
         case 12:
             layout.AddColorRenderTarget(View(Texture(DataFormat::eD32SFloat, 1, 2, RHITextureType::e2D, SampleCount::e1, 8,
