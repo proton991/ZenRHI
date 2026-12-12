@@ -57,13 +57,28 @@ void RHIResourceReferences::Rollback(size_t count)
 {
     ZEN_RHI_VERIFY(count <= m_resources.size());
 
+    // A barrier can retain a texture before its views, while a view binding can retain it afterward.
+    // Keep the discarded texture references in the suffix until all their views have been released.
+    size_t textureEnd = count;
     for (size_t i = count; i < m_resources.size(); ++i)
     {
         RHIResource* resource = m_resources[i];
 
         m_unique.erase(resource);
 
-        resource->ReleaseReference();
+        if (resource->GetResourceType() == RHIResourceType::eTexture)
+        {
+            m_resources[textureEnd++] = resource;
+        }
+        else
+        {
+            resource->ReleaseReference();
+        }
+    }
+
+    for (size_t i = count; i < textureEnd; ++i)
+    {
+        m_resources[i]->ReleaseReference();
     }
 
     m_resources.resize(count);

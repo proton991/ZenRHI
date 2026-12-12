@@ -277,6 +277,49 @@ TEST_F(RHIExecutorTest, RollbackReleasesNewReferencesAndKeepsEarlierCommands)
     second->ReleaseReference();
 }
 
+TEST(RHIResourceReferencesTest, RollbackReleasesViewsBeforeTexturesRegardlessOfFirstUse)
+{
+    for (RHIExecutionMode mode : {RHIExecutionMode::eInline, RHIExecutionMode::eThreaded})
+    {
+        SCOPED_TRACE(mode == RHIExecutionMode::eInline ? "inline" : "threaded");
+        DestructionLog         destroyed;
+        RHICommandListExecutor executor(ZEN_NEW() TestRHI(destroyed), mode);
+        RHIResourceReferences  references;
+        RHITextureCreateInfo   info{};
+        info.format = DataFormat::eR8G8B8A8UNORM;
+        info.usageFlags.SetFlag(RHITextureUsageFlagBits::eSampled);
+        RHIResourcePtr<RHITexture> kept = RHIResourcePtr<RHITexture>::Adopt(executor.CreateTexture(info));
+        ASSERT_TRUE(kept);
+        const uint64_t keptId = kept->GetStableId();
+        references.Retain(kept.Get());
+        const size_t checkpoint = references.GetCount();
+        references.Retain(kept->GetDefaultView());
+        kept.Reset();
+
+        for (bool viewFirst : {true, false})
+        {
+            SCOPED_TRACE(viewFirst);
+            RHIResourcePtr<RHITexture> image = RHIResourcePtr<RHITexture>::Adopt(executor.CreateTexture(info));
+            ASSERT_TRUE(image);
+            const uint64_t imageId = image->GetStableId();
+            const uint64_t viewId  = image->GetDefaultView()->GetStableId();
+            if (!viewFirst)
+            {
+                references.Retain(image.Get());
+            }
+            references.Retain(image->GetDefaultView());
+            image.Reset();
+            // Retirement runs on the RHI owner, so final releases can destroy resources immediately.
+            executor.GetRuntime().thread.Invoke(&RHIResourceReferences::Rollback, &references, checkpoint);
+            EXPECT_TRUE(destroyed.contains(viewId));
+            EXPECT_TRUE(destroyed.contains(imageId));
+            EXPECT_FALSE(destroyed.contains(keptId));
+        }
+        executor.GetRuntime().thread.Invoke(&RHIResourceReferences::Reset, &references);
+        EXPECT_TRUE(destroyed.contains(keptId));
+    }
+}
+
 TEST_F(RHIExecutorTest, FlushSamplesGpuProgressWithoutWaitingForGpuCompletion)
 {
     RHITextureCreateInfo info{};
