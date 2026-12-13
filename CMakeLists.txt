@@ -31,47 +31,47 @@ if(NOT foundation_abi STREQUAL ZENRHI_FOUNDATION_ABI)
 endif()
 find_package(Vulkan REQUIRED COMPONENTS SPIRV-Tools)
 add_library(ZenRHICore STATIC
-    src/Core/RHICommandList.cpp
-    src/Core/RHICommandListExecutor.cpp
-    src/Core/RHIGPUFrameTiming.cpp
-    src/Core/RHIGlobals.cpp
-    src/Core/RHIPipelineTicket.cpp
-    src/Core/RHIRayTracing.cpp
-    src/Core/RHIResource.cpp
-    src/Core/RHIShaderUtil.cpp
-    src/Core/RHIValidation.cpp
-    src/Core/RHIThread.cpp
-    src/Core/ThreadStack.cpp)
+    Source/Core/RHICommandList.cpp
+    Source/Core/RHICommandListExecutor.cpp
+    Source/Core/RHIGPUFrameTiming.cpp
+    Source/Core/RHIGlobals.cpp
+    Source/Core/RHIPipelineTicket.cpp
+    Source/Core/RHIRayTracing.cpp
+    Source/Core/RHIResource.cpp
+    Source/Core/RHIShaderUtil.cpp
+    Source/Core/RHIValidation.cpp
+    Source/Core/RHIThread.cpp
+    Source/Core/ThreadStack.cpp)
 if(WIN32)
     target_link_libraries(ZenRHICore PRIVATE dbghelp)
 endif()
 add_library(ZenRHIVulkan STATIC
-    src/Vulkan/Platform/VulkanWindowBridge.cpp
-    src/Vulkan/VulkanAccelerationStructure.cpp
-    src/Vulkan/VulkanBuffer.cpp
-    src/Vulkan/VulkanUniformRing.cpp
-    src/Vulkan/VulkanCommandList.cpp
-    src/Vulkan/VulkanCommandRecorders.cpp
-    src/Vulkan/VulkanContext.cpp
-    src/Vulkan/VulkanBindlessCapacity.cpp
-    src/Vulkan/VulkanBindlessHeap.cpp
-    src/Vulkan/VulkanDescriptorAllocator.cpp
-    src/Vulkan/VulkanDescriptorSetState.cpp
-    src/Vulkan/VulkanDevice.cpp
-    src/Vulkan/VulkanExtension.cpp
-    src/Vulkan/VulkanLifetimeTracker.cpp
-    src/Vulkan/VulkanMemory.cpp
-    src/Vulkan/VulkanPipeline.cpp
-    src/Vulkan/VulkanQueue.cpp
-    src/Vulkan/VulkanSetLayout.cpp
-    src/Vulkan/VulkanShader.cpp
-    src/Vulkan/VulkanSwapchain.cpp
-    src/Vulkan/VulkanSynchronization.cpp
-    src/Vulkan/VulkanTexture.cpp
-    src/Vulkan/VulkanTypes.cpp
-    src/Vulkan/VulkanRHIFactory.cpp
-    src/Vulkan/VulkanViewport.cpp
-    src/Vulkan/vk_mem_alloc.cpp)
+    Source/Vulkan/Platform/VulkanWindowBridge.cpp
+    Source/Vulkan/VulkanAccelerationStructure.cpp
+    Source/Vulkan/VulkanBuffer.cpp
+    Source/Vulkan/VulkanUniformRing.cpp
+    Source/Vulkan/VulkanCommandList.cpp
+    Source/Vulkan/VulkanCommandRecorders.cpp
+    Source/Vulkan/VulkanContext.cpp
+    Source/Vulkan/VulkanBindlessCapacity.cpp
+    Source/Vulkan/VulkanBindlessHeap.cpp
+    Source/Vulkan/VulkanDescriptorAllocator.cpp
+    Source/Vulkan/VulkanDescriptorSetState.cpp
+    Source/Vulkan/VulkanDevice.cpp
+    Source/Vulkan/VulkanExtension.cpp
+    Source/Vulkan/VulkanLifetimeTracker.cpp
+    Source/Vulkan/VulkanMemory.cpp
+    Source/Vulkan/VulkanPipeline.cpp
+    Source/Vulkan/VulkanQueue.cpp
+    Source/Vulkan/VulkanSetLayout.cpp
+    Source/Vulkan/VulkanShader.cpp
+    Source/Vulkan/VulkanSwapchain.cpp
+    Source/Vulkan/VulkanSynchronization.cpp
+    Source/Vulkan/VulkanTexture.cpp
+    Source/Vulkan/VulkanTypes.cpp
+    Source/Vulkan/VulkanRHIFactory.cpp
+    Source/Vulkan/VulkanViewport.cpp
+    Source/Vulkan/vk_mem_alloc.cpp)
 add_library(ZenRHI INTERFACE)
 foreach(part IN ITEMS Core Vulkan)
     add_library(ZenRHI::${part} ALIAS ZenRHI${part})
@@ -83,41 +83,41 @@ add_library(ZenRHI::TestSupport ALIAS ZenRHITestSupport)
 set_target_properties(ZenRHITestSupport PROPERTIES EXPORT_NAME TestSupport)
 target_link_libraries(ZenRHITestSupport INTERFACE ZenRHI::Core $<BUILD_INTERFACE:GTest::gtest>)
 target_include_directories(ZenRHITestSupport INTERFACE
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test-support/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/TestSupport/Include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 set_property(TARGET ZenRHICore PROPERTY ZenFoundation_ABI "${ZENRHI_FOUNDATION_ABI}")
 target_compile_features(ZenRHICore PUBLIC cxx_std_20)
-target_include_directories(ZenRHICore PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_include_directories(ZenRHIVulkan PRIVATE src "${Vulkan_INCLUDE_DIRS}")
+target_include_directories(ZenRHICore PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_include_directories(ZenRHIVulkan PRIVATE Source "${Vulkan_INCLUDE_DIRS}")
 target_link_libraries(ZenRHICore PUBLIC ZenFoundation::Foundation PRIVATE Vulkan::SPIRV-Tools)
 target_link_libraries(ZenRHIVulkan PUBLIC ZenRHICore Vulkan::Headers)
 target_link_libraries(ZenRHI INTERFACE ZenRHIVulkan)
 target_compile_definitions(ZenRHIVulkan PRIVATE VK_NO_PROTOTYPES ZENRHI_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     ZENRHI_VERSION_MINOR=${PROJECT_VERSION_MINOR} ZENRHI_VERSION_PATCH=${PROJECT_VERSION_PATCH})
-include(cmake/BackendDependencies.cmake)
+include(CMake/BackendDependencies.cmake)
 
 zen_add_version(ZenRHICore ZenRHI "${PROJECT_SOURCE_DIR}" "${PROJECT_VERSION}")
 
 if(ZENRHI_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests)
+    add_subdirectory(Tests)
 endif()
 if(ZENRHI_BUILD_EXAMPLES)
-    add_subdirectory(examples/Triangle)
-    add_subdirectory(examples/Compute)
+    add_subdirectory(Example/Triangle)
+    add_subdirectory(Example/Compute)
 endif()
 if(ZENRHI_INSTALL)
     set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/ZenRHI")
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/generated/ZenRHI/Version.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/ZenRHI")
     install(TARGETS ZenRHICore ZenRHIVulkan ZenRHI EXPORT ZenRHITargets)
     install(FILES ProgrammingGuide.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
-    install(FILES include/ZenRHI/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/include/ZenRHI")
-    install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" PATTERN "*.md" EXCLUDE)
+    install(FILES Include/ZenRHI/README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}/Include/ZenRHI")
+    install(DIRECTORY Include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" PATTERN "*.md" EXCLUDE)
     install(TARGETS ZenRHITestSupport EXPORT ZenRHITestSupportTargets)
-    install(DIRECTORY test-support/include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(DIRECTORY TestSupport/Include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(EXPORT ZenRHITestSupportTargets NAMESPACE ZenRHI:: DESTINATION "${package_dir}")
     install(EXPORT ZenRHITargets NAMESPACE ZenRHI:: DESTINATION "${package_dir}")
-    configure_package_config_file(cmake/ZenRHIConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/ZenRHIConfig.cmake" INSTALL_DESTINATION "${package_dir}")
+    configure_package_config_file(CMake/ZenRHIConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/ZenRHIConfig.cmake" INSTALL_DESTINATION "${package_dir}")
     write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/ZenRHIConfigVersion.cmake" COMPATIBILITY SameMinorVersion)
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ZenRHIConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/ZenRHIConfigVersion.cmake" DESTINATION "${package_dir}")
 endif()

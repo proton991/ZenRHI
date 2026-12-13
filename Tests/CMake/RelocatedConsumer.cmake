@@ -8,7 +8,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --install "${RHI_BUILD}" --prefix "${
 file(RENAME "${stage}" "${prefix}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${SOURCE}" -B "${WORK}/consumer-${run}" -G "${GENERATOR}"
     "-DCMAKE_BUILD_TYPE=${CONFIG}" "-DCMAKE_PREFIX_PATH=${prefix}" "-DZenFoundation_DIR=${FOUNDATION_DIR}"
-    "-DSDL3_DIR=${SDL3_DIR}" "-DEXAMPLES=${SOURCE}/../../../examples" "-Dspdlog_DIR=${SPDLOG_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    "-DSDL3_DIR=${SDL3_DIR}" "-DEXAMPLES=${SOURCE}/../../../Example" "-Dspdlog_DIR=${SPDLOG_DIR}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/consumer-${run}" --config "${CONFIG}"
                 COMMAND_ERROR_IS_FATAL ANY)
 if(RUN_INSTALLED_TESTS)

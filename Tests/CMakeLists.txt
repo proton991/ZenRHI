@@ -13,7 +13,7 @@ add_executable(ZenRHICoreTests RHIThreadTests.cpp RHIGPUTimingTests.cpp RHIGPUFr
     RHIExecutorTests.cpp RHIPipelineTicketTests.cpp)
 target_link_libraries(ZenRHICoreTests PRIVATE ZenRHI::TestSupport GTest::gtest_main)
 # Recording tests inspect private command storage.
-target_include_directories(ZenRHICoreTests PRIVATE "${ZenRHI_SOURCE_DIR}/src")
+target_include_directories(ZenRHICoreTests PRIVATE "${ZenRHI_SOURCE_DIR}/Source")
 add_test(NAME ZenRHICoreTests COMMAND ZenRHICoreTests)
 
 find_program(GLSL_VALIDATOR glslangValidator REQUIRED HINTS "$ENV{VULKAN_SDK}/Bin")
@@ -73,7 +73,7 @@ foreach(shader IN ITEMS
         set(version spirv1.4)
     endif()
     add_custom_command(OUTPUT "${output}" COMMAND ${CMAKE_COMMAND} -E make_directory "${shader_dir}"
-        COMMAND "${GLSL_VALIDATOR}" --target-env ${version} -V "${input}" "-I${ZenRHI_SOURCE_DIR}/include"
+        COMMAND "${GLSL_VALIDATOR}" --target-env ${version} -V "${input}" "-I${ZenRHI_SOURCE_DIR}/Include"
         -o "${output}" --depfile "${output}.d" DEPENDS "${input}" DEPFILE "${output}.d" VERBATIM)
     list(APPEND shader_files "${output}")
 endforeach()
@@ -128,7 +128,7 @@ endif()
 foreach(target IN ITEMS ZenRHIVulkanTests ZenRHIVulkanIntegrationTests)
     target_link_libraries(${target} PRIVATE ZenRHI::ZenRHI ZenRHI::TestSupport)
     target_compile_definitions(${target} PRIVATE VK_NO_PROTOTYPES ZENRHI_TEST_SHADER_DIR="${shader_dir}/")
-    target_include_directories(${target} PRIVATE "${ZenRHI_SOURCE_DIR}/src" "${Vulkan_INCLUDE_DIRS}")
+    target_include_directories(${target} PRIVATE "${ZenRHI_SOURCE_DIR}/Source" "${Vulkan_INCLUDE_DIRS}")
     zenrhi_use_backend_headers(${target})
     add_dependencies(${target} ZenRHITestShaders)
     add_test(NAME ${target} COMMAND ${target})
@@ -141,10 +141,10 @@ if(ZENRHI_INSTALL AND ZenFoundation_DIR)
     add_test(NAME ZenRHIRelocatedConsumer COMMAND "${CMAKE_COMMAND}"
         "-DRHI_BUILD=${ZenRHI_BINARY_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/package"
         "-DRUN_INSTALLED_TESTS=${ZENRHI_RUN_INSTALLED_TESTS}" "-DSDL3_DIR=${SDL3_DIR}"
-        "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/consumer" "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/CMake/Consumer" "-DGENERATOR=${CMAKE_GENERATOR}"
         "-DFOUNDATION_DIR=${ZenFoundation_DIR}" "-DSPDLOG_DIR=${spdlog_DIR}" "-DCONFIG=$<CONFIG>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RelocatedConsumer.cmake")
-    add_test(NAME ZenRHIEmbeddedPackage COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embedded"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/CMake/RelocatedConsumer.cmake")
+    add_test(NAME ZenRHIEmbeddedPackage COMMAND "${CMAKE_COMMAND}" -S "${CMAKE_CURRENT_SOURCE_DIR}/CMake/Embedded"
         -B "${CMAKE_CURRENT_BINARY_DIR}/embedded-package" -G "${CMAKE_GENERATOR}" "-DCMAKE_BUILD_TYPE=$<CONFIG>"
         "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" "-DZenFoundation_DIR=${ZenFoundation_DIR}" "-Dspdlog_DIR=${spdlog_DIR}"
         "-DFETCHCONTENT_SOURCE_DIR_SPIRV_REFLECT=${spirv_reflect_SOURCE_DIR}" "-DFETCHCONTENT_SOURCE_DIR_VOLK=${volk_SOURCE_DIR}"
@@ -154,7 +154,7 @@ if(ZENRHI_INSTALL AND ZenFoundation_DIR)
 endif()
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-add_test(NAME ZenRHIPublicAPI COMMAND "${Python3_EXECUTABLE}" "${ZenRHI_SOURCE_DIR}/tools/check_public_api.py"
+add_test(NAME ZenRHIPublicAPI COMMAND "${Python3_EXECUTABLE}" "${ZenRHI_SOURCE_DIR}/Tools/check_public_api.py"
     --foundation-include "$<TARGET_PROPERTY:ZenFoundation::Foundation,INTERFACE_INCLUDE_DIRECTORIES>" COMMAND_EXPAND_LISTS)
 add_test(NAME ZenRHIPublicAPIChecker COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_public_api.py")
 set_tests_properties(ZenRHIPublicAPI ZenRHIPublicAPIChecker PROPERTIES LABELS policy)
@@ -164,7 +164,7 @@ if(ZENRHI_BUILD_REFLECTION_FUZZER AND MSVC)
     add_executable(ZenRHIReflectionFuzzer ReflectionFuzzer.cpp)
     target_link_libraries(ZenRHIReflectionFuzzer PRIVATE ZenRHI::Core Vulkan::SPIRV-Tools)
     # Keep coverage instrumentation and libFuzzer's default main out of the SDK and unit-test binaries.
-    target_sources(ZenRHIReflectionFuzzer PRIVATE "../src/Core/RHIShaderUtil.cpp")
+    target_sources(ZenRHIReflectionFuzzer PRIVATE "../Source/Core/RHIShaderUtil.cpp")
     if(TARGET spirv-reflect AND NOT ZENRHI_INSTALL)
         target_link_libraries(ZenRHIReflectionFuzzer PRIVATE spirv-reflect)
     else()

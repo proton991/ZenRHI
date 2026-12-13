@@ -183,22 +183,25 @@ def incompatible_changes(old, new):
 def compare_tag(tag):
     # Keep the original unified header diff in the job log as well. This captures changes
     # to enums, access, layouts and templates outside the declaration scanner's coverage.
-    subprocess.run(["git", "diff", tag, "--", "include/ZenRHI"], cwd=ROOT, check=True)
-    tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", tag, "include/ZenRHI"],
+    # Older releases stored public headers under lowercase include.
+    roots = ("Include/ZenRHI", "include/ZenRHI")
+    subprocess.run(["git", "diff", "--find-renames", tag, "--", *roots], cwd=ROOT, check=True)
+    tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", tag, "--", *roots],
                                       cwd=ROOT, text=True).splitlines()
     removed = []
     for name in tracked:
         if Path(name).suffix not in {".h", ".hpp", ".inl"}:
             continue
         baseline = subprocess.check_output(["git", "show", f"{tag}:{name}"], cwd=ROOT).decode("utf-8")
-        current = (ROOT / name).read_text(encoding="utf-8") if (ROOT / name).exists() else ""
+        header = ROOT / "Include" / Path(*Path(name).parts[1:])
+        current = header.read_text(encoding="utf-8") if header.exists() else ""
         removed.extend(f"{name} {change}" for change in incompatible_changes(baseline, current))
     return removed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--foundation-include", type=Path, nargs="+", default=[ROOT.parent / "ZenFoundation/include"])
+    parser.add_argument("--foundation-include", type=Path, nargs="+", default=[ROOT.parent / "ZenFoundation/Include"])
     parser.add_argument("--previous-tag", help="Compare installed declarations to this Git tag")
     args = parser.parse_args()
     include = next((p / "ZenFoundation" for p in args.foundation_include
@@ -209,7 +212,7 @@ def main():
     if not names:
         parser.error(f"No Foundation types found in {include}")
     types = re.compile(r"\b(?:" + "|".join(sorted(names)) + r")\b")
-    problems = [v for path in headers(ROOT / "include/ZenRHI") for v in violations(path, types)]
+    problems = [v for path in headers(ROOT / "Include/ZenRHI") for v in violations(path, types)]
     if args.previous_tag:
         changes = compare_tag(args.previous_tag)
         current = re.search(r"project\(ZenRHI VERSION (\d+)", (ROOT / "CMakeLists.txt").read_text())[1]

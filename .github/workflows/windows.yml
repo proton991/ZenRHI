@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $tag = git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tools/check_public_api.py --foundation-include dependencies/ZenFoundation/include --previous-tag $tag
+          python Tools/check_public_api.py --foundation-include dependencies/ZenFoundation/Include --previous-tag $tag
       - uses: ./.github/actions/software-driver
         if: matrix.foundation == 'main'
       - name: Native software-driver acceptance
@@ -48,7 +48,7 @@ jobs:
         env:
           VK_LOADER_LAYERS_DISABLE: '~implicit~'
         run: |
-          $suite = 'build/ci/tests/ZenRHIVulkanIntegrationTests.exe'
+          $suite = 'build/ci/Tests/ZenRHIVulkanIntegrationTests.exe'
           & $suite --check-device-profile 2>&1 | Tee-Object build/profile.log
           if ($LASTEXITCODE -eq 77) {
             if (!(Select-String -Path build/profile.log -Pattern 'Vulkan adapter=.+profile=.+') -or

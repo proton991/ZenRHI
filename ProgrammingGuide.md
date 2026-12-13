@@ -67,4 +67,4 @@ The table gives the supported caller for each operation family. Overloads share 
 
 Triangle creates a window and presents a graphics pipeline. ComputeReadback dispatches a compute shader and checks the mapped result. BindlessTextures indexes a global texture slot. AsyncCompute submits a producer and dependent consumer to two logical queues. RayQuery builds an empty TLAS and verifies a shader miss. Capability-dependent executables return 77 when their required feature is unavailable.
 
-The [reference contracts](include/ZenRHI/README.md) describe queue acceptance, bindless slot reuse and terminal errors.
+The [reference contracts](Include/ZenRHI/README.md) describe queue acceptance, bindless slot reuse and terminal errors.
