@@ -61,6 +61,11 @@ public:
         return m_device;
     }
 
+    size_t GetPipelineCacheSeedBytes() const
+    {
+        return m_seedBytes;
+    }
+
     VkPipelineCache GetPipelineCache() const
     {
         return m_pipelineCache;
@@ -172,6 +177,7 @@ private:
     // logical device
     VkDevice                         m_device{VK_NULL_HANDLE};
     VkPipelineCache                  m_pipelineCache{VK_NULL_HANDLE};
+    size_t                           m_seedBytes{};
     Mutex                            m_timingPoolMutex;
     HeapVector<VkQueryPool>          m_timingPools;
     HeapVector<VkQueryPool>          m_freeTimingPools;

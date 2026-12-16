@@ -1382,14 +1382,14 @@ RHIPipeline* RHICommandListExecutor::CreatePipeline(const RHIRayTracingPipelineC
     return InvokeOrDefault<RHIPipeline*>(m_runtime->thread, [&] { return m_backend->CreatePipeline(info); });
 }
 
-RHIError RHICommandListExecutor::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes)
+RHIError RHICommandListExecutor::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required)
 {
     RHIError error = GetTerminalError();
     if (!error.IsFailure())
     {
         // RHIError itself cannot be the value type of RHIResult. Keep it in caller storage until the ordered job finishes.
         const RHIResult<void> call =
-            m_runtime->thread.InvokeChecked([&] { error = m_backend->SnapshotPipelineCache(byteLimit, bytes); });
+            m_runtime->thread.InvokeChecked([&] { error = m_backend->SnapshotPipelineCache(byteLimit, bytes, required); });
         if (!call)
         {
             error = call.GetError();

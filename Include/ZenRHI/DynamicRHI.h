@@ -125,7 +125,7 @@ public:
     }
 
     // Snapshot a healthy device. The caller bounds the complete blob and owns its persistence.
-    virtual RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes)
+    virtual RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required = nullptr)
     {
         return MakeRHIError(RHIErrorCode::eUnsupported, "SnapshotPipelineCache", __FILE__, __LINE__);
     }

@@ -246,7 +246,7 @@ static VulkanPhysicalDeviceCandidateInfo EvaluatePhysicalDeviceCandidate(VkPhysi
 
         candidateInfo.hasSamplerAnisotropy      = physicalDeviceFeatures2.features.samplerAnisotropy == VK_TRUE;
 
-        candidateInfo.hasDescriptorIndexing      = MissingDescriptorIndexingFeature(descriptorIndexingFeatures) == nullptr;
+        candidateInfo.hasDescriptorIndexing     = MissingDescriptorIndexingFeature(descriptorIndexingFeatures) == nullptr;
 
         candidateInfo.hasDynamicRendering       = dynamicRenderingFeatures.dynamicRendering == VK_TRUE;
 
@@ -776,6 +776,7 @@ RHIError VulkanRHI::InitChecked(std::vector<RHIAdapterInfo>* adapters)
     {
         m_resourceAllocator.Init();
         error = m_pDevice->InitChecked();
+        m_desc.SetPipelineCacheSeed({});
         if (!error.IsFailure())
         {
             PopulateGPUInfo();
@@ -823,13 +824,14 @@ void VulkanRHI::PopulateGPUInfo()
 
     std::copy_n(properties.deviceName, m_gpuInfo.deviceName.size(), m_gpuInfo.deviceName.begin());
 
-    m_gpuInfo.vendorID         = properties.vendorID;
+    m_gpuInfo.pipelineCacheSeedBytes = m_pDevice->GetPipelineCacheSeedBytes();
+    m_gpuInfo.vendorID               = properties.vendorID;
 
-    m_gpuInfo.deviceID         = properties.deviceID;
+    m_gpuInfo.deviceID               = properties.deviceID;
 
-    m_gpuInfo.apiVersion       = properties.apiVersion;
+    m_gpuInfo.apiVersion             = properties.apiVersion;
 
-    m_gpuInfo.driverVersionRaw = properties.driverVersion;
+    m_gpuInfo.driverVersionRaw       = properties.driverVersion;
 
     VkPhysicalDeviceMemoryProperties memory{};
 

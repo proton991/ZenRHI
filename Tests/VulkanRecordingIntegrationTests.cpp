@@ -1867,7 +1867,9 @@ TEST_F(VulkanRecordingIntegrationTest, DeviceCacheIsSharedByGraphicsAndComputeCr
     ASSERT_FALSE(session->rhi.SnapshotPipelineCache(SIZE_MAX, snapshot).IsFailure());
     ASSERT_GE(snapshot.size(), size);
     const std::vector<uint8_t> previous = snapshot;
-    EXPECT_TRUE(session->rhi.SnapshotPipelineCache(0, snapshot).IsFailure());
+    size_t                     required{};
+    EXPECT_TRUE(session->rhi.SnapshotPipelineCache(snapshot.size() - 1, snapshot, &required).IsFailure());
+    EXPECT_EQ(required, previous.size());
     EXPECT_EQ(snapshot, previous);
 
     PipelineCacheProbe::cache = VK_NULL_HANDLE;

@@ -310,7 +310,7 @@ public:
                                             RHIPipelineTicket&                                   ticket,
                                             std::span<const RHIShaderCreateInfo::Specialization> constants = {});
 
-    RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes) override;
+    RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required = nullptr) override;
 
     RHISampler* CreateSampler(const RHISamplerCreateInfo& info) override;
 

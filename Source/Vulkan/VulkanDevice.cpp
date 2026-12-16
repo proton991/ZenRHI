@@ -29,7 +29,9 @@ void VulkanRHI::CheckDeviceLoss(VkResult result, const char* operation)
 
         if (m_pDevice != nullptr)
         {
-            m_pDevice->ReportDeviceLoss(operation);
+            // Fault reporting traverses mutable queue and command-buffer state.
+            // Cleanup admission remains open until the pipeline workers have joined.
+            GetRuntime().thread.DispatchCleanup([this, operation] { m_pDevice->ReportDeviceLoss(operation); });
         }
     }
 }
@@ -96,7 +98,7 @@ std::span<const uint8_t> CachePayload(std::span<const uint8_t> seed, const VkPhy
 }
 } // namespace
 
-RHIError VulkanRHI::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes)
+RHIError VulkanRHI::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required)
 {
     RHIError              error = GetTerminalError();
     const VkPipelineCache cache = m_pDevice->GetPipelineCache();
@@ -108,6 +110,10 @@ RHIError VulkanRHI::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>
     if (!error.IsFailure())
     {
         error = MakeVulkanError(vkGetPipelineCacheData(GetVkDevice(), cache, &size, nullptr), "Query pipeline cache size");
+        if (!error.IsFailure() && required)
+        {
+            *required = size > SIZE_MAX - sizeof(CacheTrailer) ? SIZE_MAX : size + sizeof(CacheTrailer);
+        }
         if (!error.IsFailure()
             && (size < sizeof(VkPipelineCacheHeaderVersionOne) || size > byteLimit || byteLimit - size < sizeof(CacheTrailer)))
         {
@@ -119,18 +125,26 @@ RHIError VulkanRHI::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>
     {
         std::vector<uint8_t> snapshot(size + sizeof(CacheTrailer));
         const VkResult       result = vkGetPipelineCacheData(GetVkDevice(), cache, &size, snapshot.data());
-        if (result == VK_SUCCESS)
+        if (result == VK_SUCCESS && size == snapshot.size() - sizeof(CacheTrailer))
         {
             const CacheTrailer trailer{size, CacheChecksum(std::span(snapshot).first(size))};
             snapshot.resize(size + sizeof(trailer));
             std::memcpy(snapshot.data() + size, &trailer, sizeof(trailer));
-            bytes.swap(snapshot);
+            if (!CachePayload(snapshot, m_pDevice->GetPhysicalDeviceProperties()).empty())
+            {
+                bytes.swap(snapshot);
+            }
+            else
+            {
+                error = MakeRHIError(RHIErrorCode::eBackendFailure, "Invalid pipeline cache snapshot", __FILE__, __LINE__);
+            }
         }
         else
         {
-            error = result == VK_INCOMPLETE ? RHIError{RHIErrorCode::eBackendFailure, result,
-                                                       "Incomplete pipeline cache snapshot", __FILE__, __LINE__}
-                                            : MakeVulkanError(result, "vkGetPipelineCacheData");
+            error =
+                result == VK_INCOMPLETE || result == VK_SUCCESS
+                    ? RHIError{RHIErrorCode::eBackendFailure, result, "Incomplete pipeline cache snapshot", __FILE__, __LINE__}
+                    : MakeVulkanError(result, "vkGetPipelineCacheData");
         }
     }
 
@@ -629,16 +643,24 @@ RHIError VulkanDevice::SetupDevice(VulkanDeviceExtensionSelection& selection)
         const std::span<const uint8_t> payload = CachePayload(seed, m_gpuProps);
         pipelineCacheInfo.initialDataSize      = payload.size();
         pipelineCacheInfo.pInitialData         = payload.data();
+        VkResult cacheResult                   = vkCreatePipelineCache(m_device, &pipelineCacheInfo, nullptr, &m_pipelineCache);
+        if (cacheResult != VK_SUCCESS && cacheResult != VK_ERROR_DEVICE_LOST && !payload.empty())
+        {
+            ZEN_RHI_LOG_WARN("Driver rejected pipeline seed ({}), retrying empty", int32_t(cacheResult));
+            pipelineCacheInfo.initialDataSize = 0;
+            pipelineCacheInfo.pInitialData    = nullptr;
+            cacheResult                       = vkCreatePipelineCache(m_device, &pipelineCacheInfo, nullptr, &m_pipelineCache);
+        }
+
+        m_seedBytes = cacheResult == VK_SUCCESS ? pipelineCacheInfo.initialDataSize : 0;
         if (!seed.empty())
         {
-            ZEN_RHI_LOG_INFO("Vulkan pipeline cache seed: {} of {} bytes accepted", payload.size(), seed.size());
+            ZEN_RHI_LOG_INFO("Vulkan pipeline cache seed: {} of {} bytes accepted", m_seedBytes, seed.size());
         }
-        const VkResult cacheResult = vkCreatePipelineCache(m_device, &pipelineCacheInfo, nullptr, &m_pipelineCache);
-
         if (m_pRHI->GetDeviceDesc().PipelineTracing())
         {
             ZEN_RHI_LOG_INFO(
-                "Pipeline seed payload={} result={} us={}", payload.size(), int(cacheResult),
+                "Pipeline seed payload={} result={} us={}", pipelineCacheInfo.initialDataSize, int(cacheResult),
                 std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
                     .count());
         }
