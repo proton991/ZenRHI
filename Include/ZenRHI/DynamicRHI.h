@@ -124,6 +124,13 @@ public:
         return nullptr;
     }
 
+    // Only immutable graphics and compute requests without shader overrides.
+    // A backend opting in must support concurrent allocation, diagnostics and native creation.
+    virtual bool SupportsPipelineWorkers() const
+    {
+        return false;
+    }
+
     // Snapshot a healthy device. The caller bounds the complete blob and owns its persistence.
     virtual RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required = nullptr)
     {

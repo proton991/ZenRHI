@@ -120,6 +120,11 @@ public:
 
     RHIPipeline* CreatePipeline(const RHIGfxPipelineCreateInfo& createInfo) final;
 
+    bool SupportsPipelineWorkers() const final
+    {
+        return !m_desc.PipelineStatistics();
+    }
+
     RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required = nullptr) override;
 
     RHISampler* CreateSampler(const RHISamplerCreateInfo& createInfo) final;

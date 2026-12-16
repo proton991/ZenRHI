@@ -274,6 +274,7 @@ void RHICommandListExecutor::Destroy()
 {
     if (!m_destroyed)
     {
+        StopPipelineWorkers();
         m_runtime->thread.Stop(std::bind_front(&RHICommandListExecutor::ExecuteDestroy, this));
 
         m_destroyed = true;
@@ -1384,9 +1385,16 @@ RHIPipeline* RHICommandListExecutor::CreatePipeline(const RHIRayTracingPipelineC
 
 RHIError RHICommandListExecutor::SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required)
 {
+    // Only the render owner admits pipeline jobs. Fence parallel creators first,
+    // then order the snapshot after any factories still on the RHI queue.
     RHIError error = GetTerminalError();
+    if (std::this_thread::get_id() != m_renderThread || m_destroyed)
+    {
+        error = MakeRHIError(RHIErrorCode::eInvalidArgument, "Snapshot owner", __FILE__, __LINE__);
+    }
     if (!error.IsFailure())
     {
+        DrainPipelineWorkers();
         // RHIError itself cannot be the value type of RHIResult. Keep it in caller storage until the ordered job finishes.
         const RHIResult<void> call =
             m_runtime->thread.InvokeChecked([&] { error = m_backend->SnapshotPipelineCache(byteLimit, bytes, required); });

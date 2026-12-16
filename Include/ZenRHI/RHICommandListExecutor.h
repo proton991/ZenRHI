@@ -130,6 +130,7 @@ private:
     RHIDeviceRuntimePtr                m_runtime; // Its worker activity feeds the stall report.
 };
 
+class RHIPipelineWorkers;
 struct RHIPipelineJob;
 
 struct RHIPipelineTiming
@@ -149,6 +150,7 @@ public:
 
     bool IsValid() const;
     bool IsReady() const;
+    void Promote();
 
     // Poll by default. A wait targets only this CPU job. The worker never waits for itself.
     // Incomplete keeps the ticket. A terminal result consumes it and only success replaces output.
@@ -310,6 +312,10 @@ public:
                                             RHIPipelineTicket&                                   ticket,
                                             std::span<const RHIShaderCreateInfo::Specialization> constants = {});
 
+    // Render owner only, before warmup. Zero retains ordered RHI execution.
+    uint32_t StartPipelineWorkers(uint32_t requested);
+    void     StopPipelineWorkers();
+
     RHIError SnapshotPipelineCache(size_t byteLimit, std::vector<uint8_t>& bytes, size_t* required = nullptr) override;
 
     RHISampler* CreateSampler(const RHISamplerCreateInfo& info) override;
@@ -343,6 +349,8 @@ public:
 
 private:
     friend struct RHIPipelineJob;
+    void                                DrainPipelineWorkers();
+    std::shared_ptr<RHIPipelineWorkers> m_pipelineWorkers;
     template <class Info>
     RHIJobAdmissionResult QueuePipeline(const Info&                                          info,
                                         RHIPipelineTicket&                                   ticket,

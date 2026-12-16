@@ -9,6 +9,11 @@ struct Backend : test::fake::TestRHI
 {
     explicit Backend(test::fake::DestructionLog& log) : TestRHI(log) {}
     using TestRHI::CreatePipeline;
+    bool concurrent{};
+    bool SupportsPipelineWorkers() const override
+    {
+        return concurrent;
+    }
     test::fake::RHISubmissionGate* gate{nullptr};
     uint64_t                       createdId{0};
     uint64_t                       specializedId{0};
@@ -18,7 +23,10 @@ struct Backend : test::fake::TestRHI
 
     RHIPipeline* CreatePipeline(const RHIComputePipelineCreateInfo& info) override
     {
-        GetRuntime().thread.CheckOwnership();
+        if (!concurrent)
+        {
+            GetRuntime().thread.CheckOwnership();
+        }
         if (gate)
         {
             gate->OnSubmission();
@@ -123,6 +131,59 @@ TEST(RHIPipelineTicketTest, CaptureOwnsLayoutTextureAndSpecializationWhileQueued
     EXPECT_EQ(shaderInfo.specializationConstants[0].second, RHIShaderSpecializationValue(1.5f));
     device.executor.FlushRHIThread();
     EXPECT_TRUE(device.destroyed.contains(textureId));
+}
+
+TEST(RHIPipelineTicketTest, ParallelQueueReclaimsCancelledSlotsAndDoesNotWaitOnPresentation)
+{
+    Device device;
+    device.backend->concurrent = true;
+    ASSERT_EQ(device.executor.StartPipelineWorkers(1), 1u);
+    test::fake::RHISubmissionGate compile;
+    device.backend->gate = &compile;
+    ASSERT_TRUE(device.HoldWorker());
+    RHIPipelineTicket                  tickets[32];
+    const RHIComputePipelineCreateInfo info{device.shader.Get()};
+    for (RHIPipelineTicket& ticket : tickets)
+    {
+        ASSERT_TRUE(device.executor.TryCreatePipeline(info, ticket));
+    }
+    ASSERT_EQ(compile.entered.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    RHIPipelineTicket urgent;
+    EXPECT_EQ(device.executor.TryCreatePipeline(info, urgent).admission, RHIJobAdmission::eQueueFull);
+    tickets[1].Cancel();
+    ASSERT_TRUE(device.executor.TryCreatePipeline(info, urgent));
+    for (RHIPipelineTicket& ticket : tickets)
+    {
+        ticket.Cancel();
+    }
+    compile.Open();
+    RHIResourcePtr<RHIPipeline> result;
+    ASSERT_TRUE(urgent.Take(result, true));
+    EXPECT_EQ(device.backend->pipelineCount, 2u);
+    device.gate.Open();
+    device.executor.StopPipelineWorkers();
+    EXPECT_TRUE(compile.releasedInTime);
+}
+
+TEST(RHIPipelineTicketTest, ParallelDeviceFailureDiscardsLateResultAndRejectsQueuedWork)
+{
+    Device device;
+    device.backend->concurrent = true;
+    ASSERT_EQ(device.executor.StartPipelineWorkers(1), 1u);
+    device.backend->gate = &device.gate;
+    RHIPipelineTicket                  running;
+    RHIPipelineTicket                  waiting;
+    const RHIComputePipelineCreateInfo info{device.shader.Get()};
+    ASSERT_TRUE(device.executor.TryCreatePipeline(info, running));
+    ASSERT_EQ(device.gate.entered.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    ASSERT_TRUE(device.executor.TryCreatePipeline(info, waiting));
+    device.worker.Fail(MakeRHIError(RHIErrorCode::eDeviceLost, "Parallel loss", __FILE__, __LINE__));
+    device.gate.Open();
+    RHIResourcePtr<RHIPipeline> result;
+    EXPECT_STREQ(running.Take(result, true).error.operation, "Parallel loss");
+    EXPECT_STREQ(waiting.Take(result, true).error.operation, "Parallel loss");
+    EXPECT_FALSE(result);
+    EXPECT_EQ(device.backend->pipelineCount, 1u);
 }
 
 TEST(RHIPipelineTicketTest, CopiesRayGroupsBeforeHandoff)
