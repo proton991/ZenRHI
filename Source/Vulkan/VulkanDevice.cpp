@@ -635,6 +635,13 @@ RHIError VulkanDevice::SetupDevice(VulkanDeviceExtensionSelection& selection)
         }
         const VkResult cacheResult = vkCreatePipelineCache(m_device, &pipelineCacheInfo, nullptr, &m_pipelineCache);
 
+        if (m_pRHI->GetDeviceDesc().PipelineTracing())
+        {
+            ZEN_RHI_LOG_INFO(
+                "Pipeline seed payload={} result={} us={}", payload.size(), int(cacheResult),
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                    .count());
+        }
         if (cacheResult != VK_SUCCESS)
         {
             m_pipelineCache = VK_NULL_HANDLE;

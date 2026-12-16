@@ -125,6 +125,16 @@ public:
         return m_pipelineStatistics;
     }
 
+    void SetPipelineTracing(bool enabled)
+    {
+        m_pipelineTracing = enabled;
+    }
+
+    bool PipelineTracing() const
+    {
+        return m_pipelineTracing;
+    }
+
     // Supply a snapshot previously returned by this SDK. Copies of the descriptor share the immutable bytes.
     void SetPipelineCacheSeed(std::vector<uint8_t> bytes)
     {
@@ -300,6 +310,7 @@ private:
     uint64_t                  m_deviceMemoryLimit{0};
     std::string               m_preferredDevice;
     bool                      m_gpuProfilerMarkers{false};
+    bool                      m_pipelineTracing{};
     bool                      m_pipelineStatistics{false};
     bool                      m_gpuMemoryStats{false};
     std::chrono::milliseconds m_stallReportThreshold{10000};

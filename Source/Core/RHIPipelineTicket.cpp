@@ -85,7 +85,10 @@ struct RHIPipelineJob final : RefCounted
     {
         if (!abandoned.load(std::memory_order_acquire))
         {
+            const Clock::time_point begin  = Clock::now();
             RHIResult<RHIPipeline*> result = Create(*owner.m_backend, request);
+            timing.queueUs                 = std::chrono::duration_cast<std::chrono::microseconds>(begin - queued).count();
+            timing.creationUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
             owner.PublishSubmissionStatus();
             pipeline       = RHIResourcePtr<RHIPipeline>::Adopt(result.GetValueOr(nullptr));
             RHIError cause = result.GetError();
@@ -124,6 +127,9 @@ struct RHIPipelineJob final : RefCounted
         }
     }
 
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point             queued{Clock::now()};
+    RHIPipelineTiming             timing;
     RHIDeviceRuntimePtr           runtime;
     RHIResourcePtr<RHIShader>     shader;
     std::atomic<bool>             abandoned{false};
@@ -170,7 +176,7 @@ bool RHIPipelineTicket::IsReady() const
     return m_job && m_job->ready.load(std::memory_order_acquire);
 }
 
-RHIWaitResult RHIPipelineTicket::Take(RHIResourcePtr<RHIPipeline>& output, bool wait)
+RHIWaitResult RHIPipelineTicket::Take(RHIResourcePtr<RHIPipeline>& output, bool wait, RHIPipelineTiming* timing)
 {
     RHIWaitResult result;
     if (!m_job)
@@ -188,6 +194,10 @@ RHIWaitResult RHIPipelineTicket::Take(RHIResourcePtr<RHIPipeline>& output, bool 
         }
         if (IsReady())
         {
+            if (timing)
+            {
+                *timing = m_job->timing;
+            }
             result = {m_job->error.IsFailure() ? RHIWaitOutcome::eFailed : RHIWaitOutcome::eCompleted, m_job->error};
             if (result)
             {

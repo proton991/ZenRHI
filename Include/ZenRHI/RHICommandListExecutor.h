@@ -132,6 +132,12 @@ private:
 
 struct RHIPipelineJob;
 
+struct RHIPipelineTiming
+{
+    int64_t queueUs{};
+    int64_t creationUs{};
+};
+
 // One consumer owns the ticket. Take, cancel or destroy it before executor shutdown.
 class RHIPipelineTicket
 {
@@ -146,7 +152,7 @@ public:
 
     // Poll by default. A wait targets only this CPU job. The worker never waits for itself.
     // Incomplete keeps the ticket. A terminal result consumes it and only success replaces output.
-    RHIWaitResult Take(RHIResourcePtr<RHIPipeline>& output, bool wait = false);
+    RHIWaitResult Take(RHIResourcePtr<RHIPipeline>& output, bool wait = false, RHIPipelineTiming* timing = nullptr);
 
     // Abandon immediately. Work already in the driver can finish, but its result is discarded.
     void Cancel();
