@@ -963,6 +963,19 @@ enum class RHITextureType : uint32_t
     eMax  = 4,
 };
 
+// Sampled views select a source component for each output channel, in RGBA order.
+enum class RHIComponentSwizzle : uint8_t
+{
+    eIdentity,
+    eZero,
+    eOne,
+    eR,
+    eG,
+    eB,
+    eA
+};
+using RHIComponentMapping = std::array<RHIComponentSwizzle, 4>;
+
 struct RHITextureSubresourceRange
 {
     RHIFlags<RHITextureAspectFlagBits> aspect;

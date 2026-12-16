@@ -426,6 +426,7 @@ struct RHITextureViewCreateInfo
     std::string                        tag;
     // Select an array view even for a single layer (or a single six-layer cube).
     bool arrayView{false};
+    RHIComponentMapping components{};
 };
 
 class RHITextureView;

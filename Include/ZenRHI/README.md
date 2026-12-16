@@ -46,6 +46,10 @@ Texture and texture-view creation return null after logging native allocation/cr
 
 `RHITextureViewCreateInfo::arrayView` explicitly selects a 1D/2D array view with one layer, or a cube-array view with six layers; larger layer ranges retain their existing automatic array selection. Cube arrays require `imageCubeArray`, and 3D array views are rejected.
 
+`RHITextureViewCreateInfo::components` selects the input component for each RGBA output of a sampled view.
+The default is identity. Non-identity mapping requires sampled usage without storage or attachment usage.
+It affects texture sampling only. Copies, mip blits and memory size use the underlying format.
+
 Transfer-only textures are valid images without a default view; `GetDefaultView` returns null and `CreateView` rejects them. Mutable-format views must remain in the image format's Vulkan compatibility class and support the image's inherited view usage. Current uncompressed color formats may reinterpret equal-sized texels; depth/stencil views must keep the original format.
 
 Descriptor-pool retention is independent of resource retention. The shared Vulkan lifetime tracker protects ordinary descriptor pools from recording through completion, but this does not retain the buffers, textures, or samplers described by their sets.

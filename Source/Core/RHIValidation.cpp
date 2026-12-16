@@ -100,6 +100,24 @@ const char* ValidateTextureViewCreateInfo(const RHITextureCreateInfo&     image,
     {
         rule = "Texture view aspects are incompatible with its format";
     }
+    else if (view.components != RHIComponentMapping{})
+    {
+        // Storage descriptors and attachments require identity component mapping.
+        using Usage = RHITextureUsageFlagBits;
+        if (!image.usageFlags.HasFlag(Usage::eSampled) || image.usageFlags.HasFlag(Usage::eStorage)
+            || image.usageFlags.HasFlag(Usage::eColorAttachment) || image.usageFlags.HasFlag(Usage::eDepthStencilAttachment)
+            || image.usageFlags.HasFlag(Usage::eInputAttachment))
+        {
+            rule = "Component mapping requires a sampled image without storage or attachment usage";
+        }
+        for (RHIComponentSwizzle channel : view.components)
+        {
+            if (channel > RHIComponentSwizzle::eA)
+            {
+                rule = "Invalid texture view component";
+            }
+        }
+    }
     return rule;
 }
 

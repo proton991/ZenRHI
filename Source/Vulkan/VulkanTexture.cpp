@@ -444,8 +444,16 @@ RHIError VulkanTextureView::Init()
         range.aspect = int64_t(RHITextureAspectFlagBits::eDepth);
     }
 
-    const VkImageViewCreateInfo imageViewCI =
+    VkImageViewCreateInfo imageViewCI =
         MakeVkImageViewCreateInfo(m_viewInfo.type, m_viewInfo.format, pVkTexture->GetVkImage(), range, m_viewInfo.arrayView);
+
+    constexpr VkComponentSwizzle swizzles[] = {
+        VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_R,
+        VK_COMPONENT_SWIZZLE_G,        VK_COMPONENT_SWIZZLE_B,    VK_COMPONENT_SWIZZLE_A};
+    static_assert(std::size(swizzles) == size_t(RHIComponentSwizzle::eA) + 1);
+    const RHIComponentMapping& map = m_viewInfo.components;
+    imageViewCI.components         = {swizzles[size_t(map[0])], swizzles[size_t(map[1])], swizzles[size_t(map[2])],
+                                      swizzles[size_t(map[3])]};
 
     const VkResult result = vkCreateImageView(m_pRHI->GetVkDevice(), &imageViewCI, nullptr, &m_vkImageView);
 
