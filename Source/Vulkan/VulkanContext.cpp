@@ -337,6 +337,18 @@ static VulkanPhysicalDeviceCandidateInfo EvaluatePhysicalDeviceCandidate(VkPhysi
 
     return result;
 }
+std::array<uint32_t, 2> AttachmentExtent4x(VkPhysicalDevice device, VkFormat format, VkImageUsageFlags usage)
+{
+    std::array<uint32_t, 2> extent{};
+    VkImageFormatProperties properties{};
+    const VkResult result = vkGetPhysicalDeviceImageFormatProperties(device, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                                     usage, 0, &properties);
+    if (result == VK_SUCCESS && (properties.sampleCounts & VK_SAMPLE_COUNT_4_BIT) != 0)
+    {
+        extent = {properties.maxExtent.width, properties.maxExtent.height};
+    }
+    return extent;
+}
 } // namespace
 
 VKAPI_ATTR VkBool32 VKAPI_CALL DebugUtilsMessengerCallback(VkDebugUtilsMessageSeverityFlagBitsEXT      messageSeverity,
@@ -846,6 +858,8 @@ void VulkanRHI::PopulateGPUInfo()
     }
 
     m_gpuInfo.supportGeometryShader   = m_pDevice->GetPhysicalDeviceFeatures().geometryShader;
+    m_gpuInfo.supportStorageImageWithoutFormat = m_pDevice->GetPhysicalDeviceFeatures().shaderStorageImageReadWithoutFormat
+                                              && m_pDevice->GetPhysicalDeviceFeatures().shaderStorageImageWriteWithoutFormat;
 
     m_gpuInfo.supportIndependentBlend = m_pDevice->GetPhysicalDeviceFeatures().independentBlend != VK_FALSE;
 
@@ -866,6 +880,11 @@ void VulkanRHI::PopulateGPUInfo()
     m_gpuInfo.supportWideLines                 = m_pDevice->GetPhysicalDeviceFeatures().wideLines != VK_FALSE;
 
     m_gpuInfo.supportSampleRateShading         = m_pDevice->GetPhysicalDeviceFeatures().sampleRateShading != VK_FALSE;
+    const VkPhysicalDevice physicalDevice      = m_pDevice->GetPhysicalDeviceHandle();
+    m_gpuInfo.maxSampledRGBA8UNorm4x = AttachmentExtent4x(physicalDevice, VK_FORMAT_R8G8B8A8_UNORM,
+                                                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
+    m_gpuInfo.maxDepth32Float4x =
+        AttachmentExtent4x(physicalDevice, VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
 
     m_gpuInfo.supportAlphaToOne                = m_pDevice->GetPhysicalDeviceFeatures().alphaToOne != VK_FALSE;
 
@@ -883,6 +902,7 @@ void VulkanRHI::PopulateGPUInfo()
     m_gpuInfo.supportTessellationShader        = m_pDevice->GetPhysicalDeviceFeatures().tessellationShader != VK_FALSE;
 
     m_gpuInfo.supportFragmentStoresAndAtomics  = m_pDevice->GetPhysicalDeviceFeatures().fragmentStoresAndAtomics;
+    m_gpuInfo.supportFragmentShaderBarycentric = m_pDevice->GetExtensionFlags().hasFragmentBarycentric != 0;
     m_gpuInfo.supportBufferInt64Atomics        = m_pDevice->GetExtensionFlags().hasBufferInt64Atomics != 0;
 
     m_gpuInfo.uniformBufferAlignment           = limits.minUniformBufferOffsetAlignment;

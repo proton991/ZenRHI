@@ -575,6 +575,8 @@ RHIError VulkanDevice::SetupDevice(VulkanDeviceExtensionSelection& selection)
     enabledFeatures.dualSrcBlend                   = m_supportedFeatures.dualSrcBlend;
 
     enabledFeatures.geometryShader                 = m_supportedFeatures.geometryShader;
+    enabledFeatures.shaderStorageImageReadWithoutFormat  = m_supportedFeatures.shaderStorageImageReadWithoutFormat;
+    enabledFeatures.shaderStorageImageWriteWithoutFormat = m_supportedFeatures.shaderStorageImageWriteWithoutFormat;
 
     enabledFeatures.fragmentStoresAndAtomics       = m_supportedFeatures.fragmentStoresAndAtomics;
 

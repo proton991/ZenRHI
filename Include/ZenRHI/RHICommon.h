@@ -137,6 +137,7 @@ struct RHIGPUInfo
     // Accepted native payload, excluding the engine trailer. This does not indicate a cache hit.
     uint64_t pipelineCacheSeedBytes{};
     bool     supportGeometryShader{false};
+    bool     supportStorageImageWithoutFormat{false};
     bool     supportIndependentBlend{false};
     bool     supportVertexPipelineStoresAndAtomics{false};
     bool     supportSamplerAnisotropy{false};
@@ -159,6 +160,7 @@ struct RHIGPUInfo
     bool     supportTessellationShader{false};
 
     bool   supportFragmentStoresAndAtomics{false};
+    bool   supportFragmentShaderBarycentric{false};
     size_t uniformBufferAlignment{0};
     size_t storageBufferAlignment{0};
     // Conservative defaults; the backend supplies the physical device limits.
@@ -172,6 +174,9 @@ struct RHIGPUInfo
     std::array<uint32_t, 3> maxComputeWorkGroupCount{65535, 65535, 65535};
     uint32_t                maxStorageBufferRange{128u * 1024u * 1024u};
     uint32_t                maxColorAttachments{4};
+    // Single-layer optimal 2D attachments. A zero extent means 4x is unavailable.
+    std::array<uint32_t, 2> maxSampledRGBA8UNorm4x{};
+    std::array<uint32_t, 2> maxDepth32Float4x{};
     // Fractional texel coordinate precision reported by the backend; zero means unavailable.
     uint32_t subTexelPrecisionBits{0};
 

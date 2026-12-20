@@ -199,6 +199,7 @@ constexpr const char* kDeviceExtensionNames[] = {
     "",
 #endif
     VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME,
+    VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME,
 };
 static_assert(std::size(kDeviceExtensionNames) == ToUnderlying(Extension::eMax));
 
@@ -248,6 +249,7 @@ void* VulkanDeviceFeatures::Link(const VulkanDeviceExtensionSet& extensions)
                                 {Extension::eOpacityMicromap, &addressCommands},
                                 {Extension::eOpacityMicromap, &synchronization2},
                                 {Extension::eOpacityMicromap, &extendedDynamicState},
+                                {Extension::eFragmentBarycentric, &fragmentBarycentric},
                                 {Extension::eSwapchainMaintenanceKHR, &swapchainMaintenance},
                                 {Extension::eSwapchainMaintenanceEXT, &swapchainMaintenance}};
 
@@ -341,6 +343,8 @@ VulkanDeviceExtensionSelection SelectDeviceExtensions(VulkanDevice& device, RHIE
     f.hasBufferInt64Atomics       = v12.shaderBufferInt64Atomics == VK_TRUE && supported.core.features.shaderInt64 == VK_TRUE;
     f.hasPipelineExecutableInfo =
         advertised[ToUnderlying(Extension::ePipelineExecutable)] && supported.pipelineExecutable.pipelineExecutableInfo;
+    f.hasFragmentBarycentric =
+        advertised[ToUnderlying(Extension::eFragmentBarycentric)] && supported.fragmentBarycentric.fragmentShaderBarycentric;
     f.hasDeviceFault           = advertised[ToUnderlying(Extension::eDeviceFault)] && supported.fault.deviceFault;
     f.hasSwapchainMaintenance1 = (advertised[ToUnderlying(Extension::eSwapchainMaintenanceKHR)]
                                   || advertised[ToUnderlying(Extension::eSwapchainMaintenanceEXT)])
@@ -384,6 +388,7 @@ VulkanDeviceExtensionSelection SelectDeviceExtensions(VulkanDevice& device, RHIE
     enabled.set(ToUnderlying(Extension::eOpacityMicromap), f.hasOpacityMicromap);
     enabled.set(ToUnderlying(Extension::eDeviceFault), f.hasDeviceFault);
     enabled.set(ToUnderlying(Extension::ePipelineExecutable), f.hasPipelineExecutableInfo);
+    enabled.set(ToUnderlying(Extension::eFragmentBarycentric), f.hasFragmentBarycentric);
     enabled.set(ToUnderlying(Extension::eSwapchainMaintenanceKHR),
                 advertised[ToUnderlying(Extension::eSwapchainMaintenanceKHR)] && f.hasSwapchainMaintenance1);
     enabled.set(ToUnderlying(Extension::eSwapchainMaintenanceEXT),
@@ -420,6 +425,7 @@ VulkanDeviceExtensionSelection SelectDeviceExtensions(VulkanDevice& device, RHIE
     on.fault                                                  = supported.fault;
     on.fault.deviceFaultVendorBinary                          = VK_FALSE;
     on.pipelineExecutable                                     = supported.pipelineExecutable;
+    on.fragmentBarycentric                                    = supported.fragmentBarycentric;
     on.micromap                                               = supported.micromap;
     on.addressCommands                                        = supported.addressCommands;
     on.synchronization2                                       = supported.synchronization2;

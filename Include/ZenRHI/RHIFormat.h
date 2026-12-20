@@ -15,6 +15,7 @@ enum class DataFormat : uint32_t
     eR8G8B8A8UNORM      = 37,  // VK_FORMAT_R8G8B8A8_UNORM,
     eB8G8R8A8UNORM      = 44,  // VK_FORMAT_B8G8R8A8_UNORM
     eB8G8R8A8SRGB       = 50,  // VK_FORMAT_B8G8R8A8_SRGB
+    eA2B10G10R10UNORM   = 64,  // VK_FORMAT_A2B10G10R10_UNORM_PACK32
     eR16UInt            = 74,  // = VK_FORMAT_R16_UINT
     eR16SInt            = 75,  // = VK_FORMAT_R16_SINT
     eR16SFloat          = 76,  // = VK_FORMAT_R16_SFLOAT
@@ -107,6 +108,7 @@ inline uint32_t GetTextureFormatPixelSize(DataFormat format)
         case DataFormat::eR8G8B8A8UNORM:
         case DataFormat::eB8G8R8A8UNORM:
         case DataFormat::eB8G8R8A8SRGB:
+        case DataFormat::eA2B10G10R10UNORM:
         case DataFormat::eD32SFloat:
         case DataFormat::eD24UNORMS8UInt:
         case DataFormat::eR16G16UNORM:

@@ -134,6 +134,7 @@ struct DeviceExtensionFlags
     uint32_t hasDeviceFault              : 1;
     uint32_t hasBufferMarker             : 1;
     uint32_t hasPipelineExecutableInfo   : 1;
+    uint32_t hasFragmentBarycentric      : 1;
 };
 
 // The device extensions ZenRHI asks for. Promoted Vulkan 1.2 features come from the 1.2 features struct instead.
@@ -160,6 +161,7 @@ enum class VulkanDeviceExtensionName : uint32_t
     eCalibratedTimestampsEXT,
     eSwapchainMaintenanceKHR,
     eSwapchainMaintenanceEXT,
+    eFragmentBarycentric,
     eMax
 };
 
@@ -193,6 +195,8 @@ struct VulkanDeviceFeatures
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
     VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT swapchainMaintenance{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
+    VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR fragmentBarycentric{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR};
 
     // Chains core, then the 1.2 struct, then each struct an extension of the set brings. Returns the 1.2 struct,
     // where a device create chain starts.
