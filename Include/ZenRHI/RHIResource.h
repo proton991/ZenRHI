@@ -13,6 +13,7 @@
 #include "ZenFoundation/Utils/Errors.h"
 #include "ZenFoundation/Templates/HashMap.h"
 #include "RHIError.h"
+#include "RHIGPUMemoryStats.h"
 #include "RHIThread.h"
 
 namespace zen
@@ -48,6 +49,10 @@ public:
     {
         return false;
     }
+
+    // Signals that the unique content owner will not use this allocation again.
+    // Never destroys, invalidates, blocks on queues, or changes reference counts.
+    virtual void MarkAllocationRetiring() {}
 
     explicit RHIResource(RHIResourceType resourceType) : m_resourceType(resourceType)
     {
@@ -343,6 +348,7 @@ struct RHIBufferCreateInfo
     RHIFlags<RHIBufferUsageFlagBits> usageFlags{0};
     RHIBufferAllocateType            allocateType{RHIBufferAllocateType::eNone};
     std::string                      tag;
+    RHIGPUMemoryCategory             memoryCategory{RHIGPUMemoryCategory::eOther};
 };
 
 class RHIBuffer : public RHIResource
@@ -385,7 +391,8 @@ protected:
         RHIResource(RHIResourceType::eBuffer),
         m_requiredSize(createInfo.size),
         m_usageFlags(createInfo.usageFlags),
-        m_allocateType(createInfo.allocateType)
+        m_allocateType(createInfo.allocateType),
+        m_memoryCategory(createInfo.memoryCategory)
     {
         m_resourceTag = createInfo.tag;
     }
@@ -393,6 +400,7 @@ protected:
     uint64_t                         m_requiredSize{0};
     RHIFlags<RHIBufferUsageFlagBits> m_usageFlags;
     RHIBufferAllocateType            m_allocateType{RHIBufferAllocateType::eNone};
+    RHIGPUMemoryCategory             m_memoryCategory{RHIGPUMemoryCategory::eOther};
 };
 
 struct RHITextureCreateInfo
@@ -408,9 +416,10 @@ struct RHITextureCreateInfo
     uint32_t                          mipmaps{1};
 
     // memory flags
-    bool        cpuReadable{false};
-    bool        mutableFormat{false};
-    std::string tag;
+    bool                 cpuReadable{false};
+    bool                 mutableFormat{false};
+    std::string          tag;
+    RHIGPUMemoryCategory memoryCategory{RHIGPUMemoryCategory::eOther};
 };
 
 struct RHITextureViewCreateInfo

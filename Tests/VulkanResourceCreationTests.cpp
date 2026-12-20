@@ -113,6 +113,17 @@ TEST(VulkanResourceCreationTests, CompressedTextureFootprintsRoundEachMipToWhole
     EXPECT_EQ(bytes, 0u);
     EXPECT_FALSE(GetTextureFormatLevelSize(DataFormat::eBC7UNORMBlock, 0, 7, 1, bytes));
     EXPECT_FALSE(GetTextureFormatLevelSize(DataFormat::eUndefined, 1, 1, 1, bytes));
+    EXPECT_TRUE(GetTextureLogicalByteSize(DataFormat::eBC7UNORMBlock, 16, 16, 1, 2, 5, SampleCount::e1, bytes));
+    EXPECT_EQ(bytes, 736u);
+    EXPECT_TRUE(GetTextureLogicalByteSize(DataFormat::eR8G8B8A8UNORM, 4, 4, 4, 1, 3, SampleCount::e1, bytes));
+    EXPECT_EQ(bytes, 292u);
+    EXPECT_TRUE(GetTextureLogicalByteSize(DataFormat::eR8G8B8A8UNORM, 4, 4, 1, 1, 1, SampleCount::e4, bytes));
+    EXPECT_EQ(bytes, 256u);
+    EXPECT_FALSE(GetTextureLogicalByteSize(DataFormat::eUndefined, 4, 4, 1, 1, 1, SampleCount::e1, bytes));
+    EXPECT_EQ(bytes, 0u);
+    EXPECT_FALSE(
+        GetTextureLogicalByteSize(DataFormat::eR32G32B32A32SFloat, UINT32_MAX, UINT32_MAX, 1, 4, 1, SampleCount::e1, bytes));
+    EXPECT_EQ(bytes, 0u);
     EXPECT_TRUE(AreTextureColorViewFormatsCompatible(DataFormat::eBC7UNORMBlock, DataFormat::eBC7SRGBBlock));
     EXPECT_FALSE(AreTextureColorViewFormatsCompatible(DataFormat::eBC7UNORMBlock, DataFormat::eBC5UNORMBlock));
     EXPECT_FALSE(AreTextureColorViewFormatsCompatible(DataFormat::eBC4UNORMBlock, DataFormat::eBC5UNORMBlock));

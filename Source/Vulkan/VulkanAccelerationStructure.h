@@ -32,9 +32,22 @@ public:
         return m_vkHandle;
     }
 
+    uint64_t GetAllocationSize() const override
+    {
+        return m_pStorageBuffer != nullptr ? m_pStorageBuffer->GetAllocationSize() : 0;
+    }
+
     bool IsAsyncComputeAccessible() const override
     {
         return m_pStorageBuffer != nullptr && m_pStorageBuffer->IsAsyncComputeAccessible();
+    }
+
+    void MarkAllocationRetiring() override
+    {
+        if (m_pStorageBuffer != nullptr)
+        {
+            m_pStorageBuffer->MarkAllocationRetiring();
+        }
     }
 
 protected:

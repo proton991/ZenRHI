@@ -100,6 +100,8 @@ public:
         return m_memAlloc.info.size;
     }
 
+    void MarkAllocationRetiring() override;
+
     const VkImageCreateInfo& GetVkImageCreateInfo() const
     {
         return m_vkImageCI;

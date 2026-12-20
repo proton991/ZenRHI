@@ -1,6 +1,6 @@
 #pragma once
 #include <vk_mem_alloc.h>
-#include <atomic>
+#include <mutex>
 #include "ZenRHI/RHICommon.h"
 #include "ZenRHI/RHIError.h"
 #include "ZenRHI/RHIGPUMemoryStats.h"
@@ -9,11 +9,24 @@ namespace zen
 {
 VmaAllocationCreateInfo MakeVmaBufferAllocation(RHIBufferAllocateType allocType, bool budget);
 
+struct VulkanMemoryAttribution
+{
+    RHIGPUMemoryCategory category{RHIGPUMemoryCategory::eOther};
+    uint64_t             logicalBytes{0};
+    bool                 logicalSizeAvailable{false};
+};
+
 struct VulkanMemoryAllocation
 {
-    VmaAllocation     handle{VK_NULL_HANDLE};
-    VmaAllocationInfo info{};
-    bool              hostUpload{false};
+    VmaAllocation        handle{VK_NULL_HANDLE};
+    VmaAllocationInfo    info{};
+    uint64_t             logicalBytes{0};
+    RHIGPUMemoryCategory category{RHIGPUMemoryCategory::eOther};
+    bool                 hostUpload{false};
+    bool                 deviceLocal{false};
+    bool                 logicalSizeAvailable{false};
+    bool                 tracked{false};
+    bool                 retiring{false};
 };
 
 class VulkanRHI;
@@ -40,19 +53,23 @@ public:
 
     RHIGPUMemoryStats GetGPUMemoryStats() const;
 
-    RHIError AllocImage(const VkImageCreateInfo* pImageCI,
-                        bool                     cpuReadable,
-                        VkImage*                 pImage,
-                        VulkanMemoryAllocation*  pAllocation);
+    RHIError AllocImage(const VkImageCreateInfo*       pImageCI,
+                        bool                           cpuReadable,
+                        VkImage*                       pImage,
+                        VulkanMemoryAllocation*        pAllocation,
+                        const VulkanMemoryAttribution& attribution = {});
 
     void FreeImage(VkImage image, const VulkanMemoryAllocation& memAlloc);
 
     RHIError AllocBuffer(const VkBufferCreateInfo* pBufferCI,
                          RHIBufferAllocateType     allocType,
                          VkBuffer*                 pBuffer,
-                         VulkanMemoryAllocation*   pAllocation);
+                         VulkanMemoryAllocation*   pAllocation,
+                         RHIGPUMemoryCategory      category = RHIGPUMemoryCategory::eOther);
 
     void FreeBuffer(VkBuffer buffer, const VulkanMemoryAllocation& memAlloc);
+
+    void MarkAllocationRetiring(VulkanMemoryAllocation& allocation);
 
     VmaAllocator GetVmaAllocator() const
     {
@@ -68,18 +85,22 @@ private:
     static void VKAPI_PTR
     MemoryFreed(VmaAllocator allocator, uint32_t memoryType, VkDeviceMemory memory, VkDeviceSize size, void* userData);
 
+    bool IsDeviceLocalMemoryType(uint32_t memoryType) const;
+
     void TrackMemory(uint32_t memoryType, VkDeviceSize size, bool allocated);
+
+    void RecordAllocationStats(const VulkanMemoryAllocation& memAlloc);
+
+    void ReleaseAllocationStats(const VulkanMemoryAllocation& memAlloc);
 
     VmaAllocator m_vmaAllocator{VK_NULL_HANDLE};
     // VMA block commitments, including retained pools and resources awaiting retirement.
     // Driver-private and swapchain allocations are outside this allocator's scope.
     VkPhysicalDeviceMemoryProperties m_memoryProperties{};
-    std::atomic<uint64_t>            m_liveBytes{0};
-    std::atomic<uint64_t>            m_peakBytes{0};
-    std::atomic<uint64_t>            m_liveDeviceBytes{0};
-    std::atomic<uint64_t>            m_peakDeviceBytes{0};
-    std::atomic<uint64_t>            m_liveHostUploadAllocationBytes{0};
-    std::atomic<uint64_t>            m_peakHostUploadAllocationBytes{0};
+    // Never enter VMA or run diagnostics while holding this lock. Block callbacks
+    // can execute on any allocating thread, inside VMA's own critical sections.
+    mutable std::mutex               m_statsMutex;
+    RHIGPUMemoryStats                m_stats{};
     bool                             m_logMemoryStats{false};
     bool                             m_memoryBudget{false};
 };

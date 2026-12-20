@@ -291,4 +291,57 @@ TEST(VulkanAllocationIntegrationTest, BufferAllocationQueryMatchesNativePaddingW
     EXPECT_EQ(session.rhi.GetBufferAllocationSize(invalid), 0u);
 }
 
+TEST_F(VulkanReviewIntegrationTest, TextureAllocationQueryMatchesNativePaddingWithoutAllocatingMemory)
+{
+    const DataFormat formats[]   = {DataFormat::eR8UNORM, DataFormat::eR8G8UNORM, DataFormat::eR8G8B8A8UNORM,
+                                    DataFormat::eBC7UNORMBlock};
+    const bool       bcSupported = session->rhi.GetDevice()->GetPhysicalDeviceFeatures().textureCompressionBC == VK_TRUE;
+
+    for (DataFormat format : formats)
+    {
+        if (format != DataFormat::eBC7UNORMBlock || bcSupported)
+        {
+            SCOPED_TRACE(static_cast<uint32_t>(format));
+            RHITextureCreateInfo info{};
+            info.type    = RHITextureType::e2D;
+            info.format  = format;
+            info.width   = 37;
+            info.height  = 29;
+            info.mipmaps = 4;
+            info.usageFlags.SetFlags(RHITextureUsageFlagBits::eSampled, RHITextureUsageFlagBits::eTransferSrc,
+                                     RHITextureUsageFlagBits::eTransferDst);
+
+            const RHIGPUMemoryStats before   = session->rhi.GetGPUMemoryStats();
+            const uint64_t          required = session->rhi.GetTextureAllocationSize(info);
+            const RHIGPUMemoryStats after    = session->rhi.GetGPUMemoryStats();
+            EXPECT_GT(required, 0u);
+            EXPECT_EQ(after.committedBytes, before.committedBytes);
+            EXPECT_EQ(after.deviceLocalBytes, before.deviceLocalBytes);
+
+            RHITexture* texture = session->rhi.CreateTexture(info);
+            ASSERT_NE(texture, nullptr);
+            EXPECT_EQ(required, texture->GetAllocationSize());
+            const VkImageCreateInfo& cached = static_cast<const VulkanTexture*>(texture)->GetVkImageCreateInfo();
+            EXPECT_EQ(cached.queueFamilyIndexCount, 0u);
+            EXPECT_EQ(cached.pQueueFamilyIndices, nullptr);
+            session->rhi.DestroyTexture(texture);
+        }
+    }
+
+    RHITextureCreateInfo invalidWidth{};
+    invalidWidth.type    = RHITextureType::e2D;
+    invalidWidth.format  = DataFormat::eR8G8B8A8UNORM;
+    invalidWidth.width   = 0;
+    invalidWidth.height  = 29;
+    invalidWidth.mipmaps = 2;
+    invalidWidth.usageFlags.SetFlags(RHITextureUsageFlagBits::eSampled, RHITextureUsageFlagBits::eTransferSrc,
+                                     RHITextureUsageFlagBits::eTransferDst);
+    EXPECT_EQ(session->rhi.GetTextureAllocationSize(invalidWidth), 0u);
+
+    RHITextureCreateInfo invalidMips = invalidWidth;
+    invalidMips.width                = 37;
+    invalidMips.mipmaps              = 10;
+    EXPECT_EQ(session->rhi.GetTextureAllocationSize(invalidMips), 0u);
+}
+
 } // namespace

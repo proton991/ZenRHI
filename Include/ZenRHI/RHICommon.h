@@ -174,6 +174,7 @@ struct RHIGPUInfo
     std::array<uint32_t, 3> maxComputeWorkGroupCount{65535, 65535, 65535};
     uint32_t                maxStorageBufferRange{128u * 1024u * 1024u};
     uint32_t                maxColorAttachments{4};
+    uint32_t                maxImageDimension3D{256};
     // Single-layer optimal 2D attachments. A zero extent means 4x is unavailable.
     std::array<uint32_t, 2> maxSampledRGBA8UNorm4x{};
     std::array<uint32_t, 2> maxDepth32Float4x{};

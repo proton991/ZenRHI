@@ -131,6 +131,8 @@ public:
 
     RHITexture* CreateTexture(const RHITextureCreateInfo& createInfo) final;
 
+    uint64_t GetTextureAllocationSize(const RHITextureCreateInfo& createInfo) final;
+
     RHITextureView* CreateTextureView(RHITexture* pBaseTexture, const RHITextureViewCreateInfo& createInfo) final;
 
     RHIAccelerationStructureBuildSizes GetAccelerationStructureBuildSizes(

@@ -124,6 +124,12 @@ public:
         return m_size;
     }
 
+    // Native backing allocation extent including resource alignment; zero means unavailable.
+    virtual uint64_t GetAllocationSize() const
+    {
+        return 0;
+    }
+
     std::span<RHIAccelerationStructure* const> GetReferencedStructures() const
     {
         return m_referencedStructures;

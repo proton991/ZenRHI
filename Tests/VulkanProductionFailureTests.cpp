@@ -405,28 +405,209 @@ TEST(VulkanProductionFailureTest, HostUploadAllocationStatisticsTrackNativeResou
     test::VulkanSession     session;
     const RHIGPUMemoryStats before = session.rhi.GetGPUMemoryStats();
     ASSERT_TRUE(before.available);
-    RHIBufferCreateInfo info{};
+    const RHIGPUMemoryStats::CategoryStats beforeUpload = before.GetCategory(RHIGPUMemoryCategory::eUpload);
+    const RHIGPUMemoryStats::CategoryStats beforeOther  = before.GetCategory(RHIGPUMemoryCategory::eOther);
+    RHIBufferCreateInfo                    info{};
     info.size         = 17;
     info.allocateType = RHIBufferAllocateType::eCPUWrite;
     info.usageFlags.SetFlag(RHIBufferUsageFlagBits::eTransferSrcBuffer);
     RHIBuffer* upload = session.rhi.CreateBuffer(info);
     ASSERT_NE(upload, nullptr);
-    const uint64_t bytes = upload->GetAllocationSize();
+    const uint64_t          bytes       = upload->GetAllocationSize();
+    const RHIGPUMemoryStats afterUpload = session.rhi.GetGPUMemoryStats();
     EXPECT_GE(bytes, info.size);
-    EXPECT_EQ(session.rhi.GetGPUMemoryStats().hostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
-    EXPECT_GE(session.rhi.GetGPUMemoryStats().peakHostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    EXPECT_EQ(afterUpload.hostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    EXPECT_GE(afterUpload.peakHostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    EXPECT_EQ(afterUpload.GetCategory(RHIGPUMemoryCategory::eUpload).allocationCount, beforeUpload.allocationCount + 1u);
+    EXPECT_EQ(afterUpload.GetCategory(RHIGPUMemoryCategory::eUpload).logicalBytes, beforeUpload.logicalBytes + info.size);
+    EXPECT_EQ(afterUpload.GetCategory(RHIGPUMemoryCategory::eUpload).GetAllocationBytes(),
+              beforeUpload.GetAllocationBytes() + bytes);
+    EXPECT_EQ(afterUpload.liveAllocations.allocationCount, before.liveAllocations.allocationCount + 1u);
+    EXPECT_EQ(afterUpload.liveAllocations.GetAllocationBytes(), before.liveAllocations.GetAllocationBytes() + bytes);
     upload->AddReference();
+    upload->MarkAllocationRetiring();
+    upload->MarkAllocationRetiring();
     session.rhi.DestroyBuffer(upload);
     // Releasing the pool owner is insufficient while a recorded user retains it.
-    EXPECT_EQ(session.rhi.GetGPUMemoryStats().hostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    const RHIGPUMemoryStats whileRetained = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(whileRetained.hostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).allocationCount, beforeUpload.allocationCount + 1u);
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).GetAllocationBytes(),
+              beforeUpload.GetAllocationBytes() + bytes);
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).retiringCount, beforeUpload.retiringCount + 1u);
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).GetRetiringBytes(),
+              beforeUpload.GetRetiringBytes() + bytes);
+    EXPECT_LE(whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).GetRetiringBytes(),
+              whileRetained.GetCategory(RHIGPUMemoryCategory::eUpload).GetAllocationBytes());
+    EXPECT_EQ(whileRetained.liveAllocations.retiringCount, before.liveAllocations.retiringCount + 1u);
+    EXPECT_EQ(whileRetained.liveAllocations.GetRetiringBytes(), before.liveAllocations.GetRetiringBytes() + bytes);
+    EXPECT_LE(whileRetained.liveAllocations.GetRetiringBytes(), whileRetained.liveAllocations.GetAllocationBytes());
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eOther).retiringCount, beforeOther.retiringCount);
+
+    info.memoryCategory     = RHIGPUMemoryCategory::eTransient;
+    RHIBuffer* taggedUpload = session.rhi.CreateBuffer(info);
+    ASSERT_NE(taggedUpload, nullptr);
+    const uint64_t          taggedBytes = taggedUpload->GetAllocationSize();
+    const RHIGPUMemoryStats afterTagged = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(afterTagged.hostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes + taggedBytes);
+    EXPECT_EQ(afterTagged.GetCategory(RHIGPUMemoryCategory::eUpload).allocationCount, beforeUpload.allocationCount + 1u);
+    EXPECT_EQ(afterTagged.GetCategory(RHIGPUMemoryCategory::eTransient).allocationCount,
+              before.GetCategory(RHIGPUMemoryCategory::eTransient).allocationCount + 1u);
+    EXPECT_EQ(afterTagged.GetCategory(RHIGPUMemoryCategory::eTransient).retiringCount,
+              before.GetCategory(RHIGPUMemoryCategory::eTransient).retiringCount);
+    EXPECT_EQ(afterTagged.liveAllocations.retiringCount, before.liveAllocations.retiringCount + 1u);
+    EXPECT_EQ(afterTagged.liveAllocations.GetRetiringBytes(), before.liveAllocations.GetRetiringBytes() + bytes);
+    session.rhi.DestroyBuffer(taggedUpload);
+
     upload->ReleaseReference();
-    EXPECT_EQ(session.rhi.GetGPUMemoryStats().hostUploadAllocationBytes, before.hostUploadAllocationBytes);
-    EXPECT_GE(session.rhi.GetGPUMemoryStats().peakHostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    const RHIGPUMemoryStats afterRelease = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(afterRelease.hostUploadAllocationBytes, before.hostUploadAllocationBytes);
+    EXPECT_GE(afterRelease.peakHostUploadAllocationBytes, before.hostUploadAllocationBytes + bytes);
+    EXPECT_EQ(afterRelease.GetCategory(RHIGPUMemoryCategory::eUpload).allocationCount, beforeUpload.allocationCount);
+    EXPECT_EQ(afterRelease.GetCategory(RHIGPUMemoryCategory::eUpload).logicalBytes, beforeUpload.logicalBytes);
+    EXPECT_EQ(afterRelease.GetCategory(RHIGPUMemoryCategory::eUpload).GetAllocationBytes(), beforeUpload.GetAllocationBytes());
+    EXPECT_EQ(afterRelease.GetCategory(RHIGPUMemoryCategory::eUpload).retiringCount, beforeUpload.retiringCount);
+    EXPECT_EQ(afterRelease.GetCategory(RHIGPUMemoryCategory::eUpload).GetRetiringBytes(), beforeUpload.GetRetiringBytes());
+    EXPECT_EQ(afterRelease.liveAllocations.allocationCount, before.liveAllocations.allocationCount);
+    EXPECT_EQ(afterRelease.liveAllocations.GetAllocationBytes(), before.liveAllocations.GetAllocationBytes());
+    EXPECT_EQ(afterRelease.liveAllocations.retiringCount, before.liveAllocations.retiringCount);
+    EXPECT_EQ(afterRelease.liveAllocations.GetRetiringBytes(), before.liveAllocations.GetRetiringBytes());
+
+    info.memoryCategory = RHIGPUMemoryCategory::eOther;
     info.allocateType   = RHIBufferAllocateType::eCPURead;
     RHIBuffer* readback = session.rhi.CreateBuffer(info);
     ASSERT_NE(readback, nullptr);
-    EXPECT_EQ(session.rhi.GetGPUMemoryStats().hostUploadAllocationBytes, before.hostUploadAllocationBytes);
+    const RHIGPUMemoryStats afterReadback = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(afterReadback.hostUploadAllocationBytes, before.hostUploadAllocationBytes);
+    EXPECT_EQ(afterReadback.GetCategory(RHIGPUMemoryCategory::eUpload).allocationCount, beforeUpload.allocationCount);
+    EXPECT_EQ(afterReadback.GetCategory(RHIGPUMemoryCategory::eOther).allocationCount, beforeOther.allocationCount + 1u);
+    EXPECT_EQ(afterReadback.GetCategory(RHIGPUMemoryCategory::eOther).logicalBytes, beforeOther.logicalBytes + info.size);
     session.rhi.DestroyBuffer(readback);
+    const RHIGPUMemoryStats finalStats = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eOther).allocationCount, beforeOther.allocationCount);
+    EXPECT_EQ(finalStats.liveAllocations.allocationCount, before.liveAllocations.allocationCount);
+    EXPECT_EQ(finalStats.liveAllocations.GetAllocationBytes(), before.liveAllocations.GetAllocationBytes());
+}
+
+TEST(VulkanProductionFailureTest, GPUMemoryCategoryAttributionTracksImagesViewsAndFailures)
+{
+    test::VulkanSession                     session;
+    const RHIGPUMemoryStats                 before         = session.rhi.GetGPUMemoryStats();
+    const RHIGPUMemoryStats::CategoryStats& beforeMaterial = before.GetCategory(RHIGPUMemoryCategory::eMaterialTexture);
+    const RHIGPUMemoryStats::CategoryStats& beforeOther    = before.GetCategory(RHIGPUMemoryCategory::eOther);
+    const RHIGPUMemoryStats::CategoryStats& beforeTrans    = before.GetCategory(RHIGPUMemoryCategory::eTransient);
+    ASSERT_TRUE(before.available);
+
+    RHITextureCreateInfo texInfo{};
+    texInfo.type        = RHITextureType::e2D;
+    texInfo.format      = DataFormat::eR8G8B8A8UNORM;
+    texInfo.width       = 16;
+    texInfo.height      = 16;
+    texInfo.arrayLayers = 4;
+    texInfo.mipmaps     = 3;
+    texInfo.usageFlags.SetFlags(RHITextureUsageFlagBits::eSampled, RHITextureUsageFlagBits::eTransferDst);
+    texInfo.memoryCategory                  = RHIGPUMemoryCategory::eMaterialTexture;
+
+    constexpr uint64_t expectedLogicalBytes = (16 * 16 + 8 * 8 + 4 * 4) * 4 * 4;
+
+    RHITexture* texture                     = session.rhi.CreateTexture(texInfo);
+    ASSERT_NE(texture, nullptr);
+    const uint64_t                          texAllocBytes    = texture->GetAllocationSize();
+    const RHIGPUMemoryStats                 afterTex         = session.rhi.GetGPUMemoryStats();
+    const RHIGPUMemoryStats::CategoryStats& materialAfterTex = afterTex.GetCategory(RHIGPUMemoryCategory::eMaterialTexture);
+    EXPECT_EQ(materialAfterTex.allocationCount, beforeMaterial.allocationCount + 1u);
+    EXPECT_EQ(materialAfterTex.deviceLocalAllocationCount + materialAfterTex.otherAllocationCount,
+              materialAfterTex.allocationCount);
+    EXPECT_EQ(materialAfterTex.logicalBytes, beforeMaterial.logicalBytes + expectedLogicalBytes);
+    EXPECT_EQ(materialAfterTex.GetAllocationBytes(), beforeMaterial.GetAllocationBytes() + texAllocBytes);
+    EXPECT_EQ(materialAfterTex.logicalUnavailableCount, beforeMaterial.logicalUnavailableCount);
+
+    RHITextureViewCreateInfo viewInfo{};
+    viewInfo.format         = texInfo.format;
+    viewInfo.type           = RHITextureType::e2D;
+    viewInfo.baseMipLevel   = 1;
+    viewInfo.mipLevels      = 1;
+    viewInfo.baseArrayLayer = 1;
+    viewInfo.arrayLayers    = 1;
+    ASSERT_NE(session.rhi.CreateTextureView(texture, viewInfo), nullptr);
+    const RHIGPUMemoryStats afterView = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(afterView.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).allocationCount, materialAfterTex.allocationCount);
+    EXPECT_EQ(afterView.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).GetAllocationBytes(),
+              materialAfterTex.GetAllocationBytes());
+
+    // Retained ownership keeps the texture's attribution live until its final release.
+    texture->AddReference();
+    texture->MarkAllocationRetiring();
+    texture->MarkAllocationRetiring();
+    session.rhi.DestroyTexture(texture);
+    const RHIGPUMemoryStats                 whileRetained = session.rhi.GetGPUMemoryStats();
+    const RHIGPUMemoryStats::CategoryStats& materialWhileRetained =
+        whileRetained.GetCategory(RHIGPUMemoryCategory::eMaterialTexture);
+    EXPECT_EQ(materialWhileRetained.allocationCount, beforeMaterial.allocationCount + 1u);
+    EXPECT_EQ(materialWhileRetained.retiringCount, beforeMaterial.retiringCount + 1u);
+    EXPECT_EQ(materialWhileRetained.GetRetiringBytes(), beforeMaterial.GetRetiringBytes() + texAllocBytes);
+    EXPECT_LE(materialWhileRetained.GetRetiringBytes(), materialWhileRetained.GetAllocationBytes());
+    EXPECT_EQ(whileRetained.liveAllocations.retiringCount, before.liveAllocations.retiringCount + 1u);
+    EXPECT_EQ(whileRetained.liveAllocations.GetRetiringBytes(), before.liveAllocations.GetRetiringBytes() + texAllocBytes);
+    EXPECT_EQ(whileRetained.GetCategory(RHIGPUMemoryCategory::eTransient).retiringCount, beforeTrans.retiringCount);
+    texture->ReleaseReference();
+
+    // Rejected descriptions and post-allocation initialization failures must leave stats balanced.
+    RHITextureCreateInfo invalidTex = texInfo;
+    invalidTex.width                = 0;
+    EXPECT_EQ(session.rhi.CreateTexture(invalidTex), nullptr);
+    {
+        test::ScopedVulkanCall<PFN_vkCreateImageView> failView(
+            vkCreateImageView, [](VkDevice, const VkImageViewCreateInfo*, const VkAllocationCallbacks*, VkImageView*) {
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            });
+        EXPECT_EQ(session.rhi.CreateTexture(texInfo), nullptr);
+    }
+
+    // Unavailable logical estimates still count actual VMA allocations and return to baseline on free.
+    VulkanMemoryAllocator* allocator = VulkanRHITestAccess::GetMemoryAllocator(session.rhi);
+    ASSERT_NE(allocator, nullptr);
+    VkImageCreateInfo rawImageCI{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    rawImageCI.imageType            = VK_IMAGE_TYPE_2D;
+    rawImageCI.format               = VK_FORMAT_R8G8B8A8_UNORM;
+    rawImageCI.extent               = {8, 8, 1};
+    rawImageCI.mipLevels            = 1;
+    rawImageCI.arrayLayers          = 1;
+    rawImageCI.samples              = VK_SAMPLE_COUNT_1_BIT;
+    rawImageCI.tiling               = VK_IMAGE_TILING_OPTIMAL;
+    rawImageCI.usage                = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    rawImageCI.sharingMode          = VK_SHARING_MODE_EXCLUSIVE;
+    rawImageCI.initialLayout        = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImage                rawImage = VK_NULL_HANDLE;
+    VulkanMemoryAllocation rawAlloc{};
+    const RHIError         rawError =
+        allocator->AllocImage(&rawImageCI, false, &rawImage, &rawAlloc, {RHIGPUMemoryCategory::eTransient, 0, false});
+    ASSERT_FALSE(rawError.IsFailure());
+    const RHIGPUMemoryStats afterRaw = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(afterRaw.GetCategory(RHIGPUMemoryCategory::eTransient).allocationCount, beforeTrans.allocationCount + 1u);
+    EXPECT_EQ(afterRaw.GetCategory(RHIGPUMemoryCategory::eTransient).logicalUnavailableCount,
+              beforeTrans.logicalUnavailableCount + 1u);
+    EXPECT_EQ(afterRaw.GetCategory(RHIGPUMemoryCategory::eTransient).GetAllocationBytes(),
+              beforeTrans.GetAllocationBytes() + rawAlloc.info.size);
+    allocator->FreeImage(rawImage, rawAlloc);
+
+    const RHIGPUMemoryStats finalStats = session.rhi.GetGPUMemoryStats();
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).allocationCount, beforeMaterial.allocationCount);
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).GetAllocationBytes(),
+              beforeMaterial.GetAllocationBytes());
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).retiringCount, beforeMaterial.retiringCount);
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eMaterialTexture).GetRetiringBytes(),
+              beforeMaterial.GetRetiringBytes());
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eOther).allocationCount, beforeOther.allocationCount);
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eTransient).allocationCount, beforeTrans.allocationCount);
+    EXPECT_EQ(finalStats.GetCategory(RHIGPUMemoryCategory::eTransient).logicalUnavailableCount,
+              beforeTrans.logicalUnavailableCount);
+    EXPECT_EQ(finalStats.liveAllocations.allocationCount, before.liveAllocations.allocationCount);
+    EXPECT_EQ(finalStats.liveAllocations.logicalBytes, before.liveAllocations.logicalBytes);
+    EXPECT_EQ(finalStats.liveAllocations.GetAllocationBytes(), before.liveAllocations.GetAllocationBytes());
+    EXPECT_EQ(finalStats.liveAllocations.retiringCount, before.liveAllocations.retiringCount);
+    EXPECT_EQ(finalStats.liveAllocations.GetRetiringBytes(), before.liveAllocations.GetRetiringBytes());
+    EXPECT_EQ(finalStats.liveAllocations.logicalUnavailableCount, before.liveAllocations.logicalUnavailableCount);
 }
 
 TEST(VulkanProductionFailureTest, ShaderStagesLayoutsAndSamplerRejectNativeFailure)

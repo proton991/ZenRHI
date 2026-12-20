@@ -332,6 +332,8 @@ public:
 
     RHITexture* CreateTexture(const RHITextureCreateInfo& info) override;
 
+    uint64_t GetTextureAllocationSize(const RHITextureCreateInfo& info) override;
+
     RHITextureView* CreateTextureView(RHITexture* texture, const RHITextureViewCreateInfo& info) override;
 
     RHIAccelerationStructureBuildSizes GetAccelerationStructureBuildSizes(

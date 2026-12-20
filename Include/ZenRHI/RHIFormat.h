@@ -239,6 +239,36 @@ inline bool GetTextureFormatLevelSize(DataFormat format,
     return valid;
 }
 
+inline bool GetTextureLogicalByteSize(DataFormat  format,
+                                      uint32_t    width,
+                                      uint32_t    height,
+                                      uint32_t    depth,
+                                      uint32_t    arrayLayers,
+                                      uint32_t    mipLevels,
+                                      SampleCount samples,
+                                      uint64_t&   bytes)
+{
+    const uint32_t sampleIndex = static_cast<uint32_t>(samples);
+    const uint64_t copies = sampleIndex < static_cast<uint32_t>(SampleCount::eMax) ? uint64_t(arrayLayers) << sampleIndex : 0;
+    uint64_t       total  = 0;
+    bool           valid  = copies != 0 && mipLevels != 0 && mipLevels <= 32;
+    for (uint32_t mip = 0; valid && mip < mipLevels; ++mip)
+    {
+        uint64_t levelBytes = 0;
+        valid               = GetTextureFormatLevelSize(format, width, height, depth, levelBytes)
+                           && levelBytes <= (std::numeric_limits<uint64_t>::max() - total) / copies;
+        if (valid)
+        {
+            total += levelBytes * copies;
+        }
+        width  = width > 1 ? width >> 1 : 1;
+        height = height > 1 ? height >> 1 : 1;
+        depth  = depth > 1 ? depth >> 1 : 1;
+    }
+    bytes = valid ? total : 0;
+    return valid;
+}
+
 inline bool AreTextureColorViewFormatsCompatible(DataFormat storage, DataFormat view)
 {
     const TextureFormatBlockInfo stored = GetTextureFormatBlockInfo(storage);

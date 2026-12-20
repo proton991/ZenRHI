@@ -924,6 +924,7 @@ void VulkanRHI::PopulateGPUInfo()
 
     m_gpuInfo.maxStorageBufferRange  = limits.maxStorageBufferRange;
 
+    m_gpuInfo.maxImageDimension3D    = limits.maxImageDimension3D;
     m_gpuInfo.maxColorAttachments    = limits.maxColorAttachments;
     m_gpuInfo.subTexelPrecisionBits  = limits.subTexelPrecisionBits;
 

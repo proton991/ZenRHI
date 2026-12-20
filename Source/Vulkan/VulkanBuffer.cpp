@@ -84,7 +84,7 @@ RHIError VulkanBuffer::Init()
     RHIError error = MakeRHIError(RHIErrorCode::eBackendFailure, "Create buffer", __FILE__, __LINE__);
 
     WithBufferCreateInfo(*m_pRHI, m_requiredSize, m_usageFlags, [this, &error](const VkBufferCreateInfo& info) {
-        error = m_pRHI->GetMemoryAllocator()->AllocBuffer(&info, m_allocateType, &m_vkBuffer, &m_memAlloc);
+        error = m_pRHI->GetMemoryAllocator()->AllocBuffer(&info, m_allocateType, &m_vkBuffer, &m_memAlloc, m_memoryCategory);
     });
     if (m_vkBuffer != VK_NULL_HANDLE && m_usageFlags.HasFlag(RHIBufferUsageFlagBits::eDeviceAddress))
     {
@@ -101,6 +101,14 @@ RHIError VulkanBuffer::Init()
     }
 
     return error;
+}
+
+void VulkanBuffer::MarkAllocationRetiring()
+{
+    if (m_pRHI != nullptr && m_pRHI->GetMemoryAllocator() != nullptr && m_memAlloc.tracked)
+    {
+        m_pRHI->GetMemoryAllocator()->MarkAllocationRetiring(m_memAlloc);
+    }
 }
 
 void VulkanBuffer::Destroy()

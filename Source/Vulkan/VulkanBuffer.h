@@ -43,6 +43,8 @@ public:
         return m_memAlloc.info.size;
     }
 
+    void MarkAllocationRetiring() override;
+
     VkBufferView GetVkBufferView() const
     {
         return m_bufferView;

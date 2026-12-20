@@ -178,6 +178,13 @@ public:
 
     virtual RHITexture* CreateTexture(const RHITextureCreateInfo& createInfo)                                       = 0;
 
+    // Native texture allocation extent, including resource padding, without allocating texture memory.
+    // Zero means unsupported or failure. Excludes allocator pool commitment and driver-private memory.
+    virtual uint64_t GetTextureAllocationSize(const RHITextureCreateInfo&)
+    {
+        return 0;
+    }
+
     virtual RHITextureView* CreateTextureView(RHITexture* pBaseTexture, const RHITextureViewCreateInfo& createInfo) = 0;
 
     void DestroyTexture(RHITexture* pTexture)

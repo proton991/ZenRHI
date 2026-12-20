@@ -264,8 +264,9 @@ RHIError VulkanAccelerationStructure::Init()
     storage.size         = GetSize();
     storage.allocateType = RHIBufferAllocateType::eGPU;
     storage.usageFlags.SetFlags(RHIBufferUsageFlagBits::eAccelerationStructureStorage, RHIBufferUsageFlagBits::eDeviceAddress);
-    storage.tag      = m_resourceTag;
-    m_pStorageBuffer = m_pRHI->CreateBuffer(storage);
+    storage.tag            = m_resourceTag;
+    storage.memoryCategory = RHIGPUMemoryCategory::eAccelerationStructure;
+    m_pStorageBuffer       = m_pRHI->CreateBuffer(storage);
     if (m_pStorageBuffer != nullptr)
     {
         VkAccelerationStructureCreateInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};

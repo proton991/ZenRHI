@@ -7,15 +7,18 @@
 
 namespace zen
 {
-static void AddMemory(std::atomic<uint64_t>& live, std::atomic<uint64_t>& peak, uint64_t bytes)
+static RHIGPUMemoryCategory SanitizeMemoryCategory(RHIGPUMemoryCategory category)
 {
-    const uint64_t current = live.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    const uint32_t             rawIndex = static_cast<uint32_t>(category);
+    const RHIGPUMemoryCategory sanitized =
+        rawIndex < RHIGPUMemoryStats::kCategoryCount ? category : RHIGPUMemoryCategory::eOther;
+    return sanitized;
+}
 
-    uint64_t previous      = peak.load(std::memory_order_relaxed);
-
-    while (previous < current && !peak.compare_exchange_weak(previous, current, std::memory_order_relaxed))
-    {
-    }
+static void AddMemory(uint64_t& live, uint64_t& peak, uint64_t bytes)
+{
+    live += bytes;
+    peak  = std::max(peak, live);
 }
 
 void VKAPI_PTR
@@ -30,29 +33,106 @@ VulkanMemoryAllocator::MemoryFreed(VmaAllocator, uint32_t memoryType, VkDeviceMe
     static_cast<VulkanMemoryAllocator*>(userData)->TrackMemory(memoryType, size, false);
 }
 
+bool VulkanMemoryAllocator::IsDeviceLocalMemoryType(uint32_t memoryType) const
+{
+    return memoryType < m_memoryProperties.memoryTypeCount
+        && (m_memoryProperties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+}
+
 void VulkanMemoryAllocator::TrackMemory(uint32_t memoryType, VkDeviceSize size, bool allocated)
 {
-    const bool deviceLocal =
-        (m_memoryProperties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-
+    const bool                  deviceLocal = IsDeviceLocalMemoryType(memoryType);
+    std::lock_guard<std::mutex> lock(m_statsMutex);
     if (allocated)
     {
-        AddMemory(m_liveBytes, m_peakBytes, size);
-
+        AddMemory(m_stats.committedBytes, m_stats.peakCommittedBytes, size);
         if (deviceLocal)
         {
-            AddMemory(m_liveDeviceBytes, m_peakDeviceBytes, size);
+            AddMemory(m_stats.deviceLocalBytes, m_stats.peakDeviceLocalBytes, size);
         }
     }
     else
     {
-        m_liveBytes.fetch_sub(size, std::memory_order_relaxed);
-
+        m_stats.committedBytes -= size;
         if (deviceLocal)
         {
-            m_liveDeviceBytes.fetch_sub(size, std::memory_order_relaxed);
+            m_stats.deviceLocalBytes -= size;
         }
     }
+}
+
+void VulkanMemoryAllocator::RecordAllocationStats(const VulkanMemoryAllocation& allocation)
+{
+    std::lock_guard<std::mutex>       lock(m_statsMutex);
+    RHIGPUMemoryStats::CategoryStats& category = m_stats.categories[static_cast<size_t>(allocation.category)];
+    uint64_t& bytes  = allocation.deviceLocal ? category.deviceLocalAllocationBytes : category.otherAllocationBytes;
+    uint32_t& count  = allocation.deviceLocal ? category.deviceLocalAllocationCount : category.otherAllocationCount;
+    bytes           += allocation.info.size;
+    ++count;
+    ++category.allocationCount;
+    category.logicalBytes += allocation.logicalBytes;
+    if (!allocation.logicalSizeAvailable)
+    {
+        ++category.logicalUnavailableCount;
+    }
+    if (allocation.hostUpload)
+    {
+        AddMemory(m_stats.hostUploadAllocationBytes, m_stats.peakHostUploadAllocationBytes, allocation.info.size);
+    }
+}
+
+void VulkanMemoryAllocator::MarkAllocationRetiring(VulkanMemoryAllocation& allocation)
+{
+    std::lock_guard<std::mutex> lock(m_statsMutex);
+    if (allocation.tracked && !allocation.retiring)
+    {
+        allocation.retiring                        = true;
+        RHIGPUMemoryStats::CategoryStats& category = m_stats.categories[static_cast<size_t>(allocation.category)];
+        uint64_t& retiringBytes  = allocation.deviceLocal ? category.retiringDeviceLocalBytes : category.retiringOtherBytes;
+        retiringBytes           += allocation.info.size;
+        ++category.retiringCount;
+    }
+}
+
+void VulkanMemoryAllocator::ReleaseAllocationStats(const VulkanMemoryAllocation& allocation)
+{
+    // At native destruction release attribution before returning the block to VMA.
+    // The callback reducing commitment must never precede removal of its suballocations.
+    bool balanced = true;
+    if (allocation.tracked)
+    {
+        std::lock_guard<std::mutex>       lock(m_statsMutex);
+        RHIGPUMemoryStats::CategoryStats& category = m_stats.categories[static_cast<size_t>(allocation.category)];
+        uint64_t& bytes         = allocation.deviceLocal ? category.deviceLocalAllocationBytes : category.otherAllocationBytes;
+        uint32_t& count         = allocation.deviceLocal ? category.deviceLocalAllocationCount : category.otherAllocationCount;
+        uint64_t& retiringBytes = allocation.deviceLocal ? category.retiringDeviceLocalBytes : category.retiringOtherBytes;
+        balanced                = count > 0 && bytes >= allocation.info.size && category.allocationCount > 0
+                               && category.logicalBytes >= allocation.logicalBytes
+                               && (allocation.logicalSizeAvailable || category.logicalUnavailableCount > 0)
+                               && (!allocation.hostUpload || m_stats.hostUploadAllocationBytes >= allocation.info.size)
+                               && (!allocation.retiring || (category.retiringCount > 0 && retiringBytes >= allocation.info.size));
+        if (balanced)
+        {
+            bytes -= allocation.info.size;
+            --count;
+            --category.allocationCount;
+            category.logicalBytes -= allocation.logicalBytes;
+            if (!allocation.logicalSizeAvailable)
+            {
+                --category.logicalUnavailableCount;
+            }
+            if (allocation.hostUpload)
+            {
+                m_stats.hostUploadAllocationBytes -= allocation.info.size;
+            }
+            if (allocation.retiring)
+            {
+                retiringBytes -= allocation.info.size;
+                --category.retiringCount;
+            }
+        }
+    }
+    ZEN_RHI_VERIFY(balanced);
 }
 
 VulkanMemoryAllocator::~VulkanMemoryAllocator()
@@ -70,9 +150,9 @@ VulkanMemoryAllocator::~VulkanMemoryAllocator()
         if (m_logMemoryStats)
         {
             ZEN_RHI_LOG_INFO("GPU memory VMA: peak_committed_bytes={} peak_device_local_bytes={} remaining_bytes={}",
-                             m_peakBytes.load(), m_peakDeviceBytes.load(), m_liveBytes.load());
+                             m_stats.peakCommittedBytes, m_stats.peakDeviceLocalBytes, m_stats.committedBytes);
             ZEN_RHI_LOG_INFO("GPU host upload allocations: peak_bytes={} remaining_bytes={}",
-                             m_peakHostUploadAllocationBytes.load(), m_liveHostUploadAllocationBytes.load());
+                             m_stats.peakHostUploadAllocationBytes, m_stats.hostUploadAllocationBytes);
         }
     }
 }
@@ -187,20 +267,25 @@ RHIGPUMemoryStats VulkanMemoryAllocator::GetGPUMemoryStats() const
 {
     RHIGPUMemoryStats stats;
 
-    stats.available        = m_vmaAllocator != VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> lock(m_statsMutex);
+        stats = m_stats;
+    }
+    stats.available = m_vmaAllocator != VK_NULL_HANDLE;
 
-    stats.committedBytes   = m_liveBytes.load(std::memory_order_relaxed);
-
-    stats.deviceLocalBytes = m_liveDeviceBytes.load(std::memory_order_relaxed);
-
-    // Allocation callbacks update live before peak; avoid displaying a smaller peak
-    // if this sample lands between those atomic updates.
-    stats.peakCommittedBytes        = std::max(stats.committedBytes, m_peakBytes.load(std::memory_order_relaxed));
-
-    stats.peakDeviceLocalBytes      = std::max(stats.deviceLocalBytes, m_peakDeviceBytes.load(std::memory_order_relaxed));
-    stats.hostUploadAllocationBytes = m_liveHostUploadAllocationBytes.load(std::memory_order_relaxed);
-    stats.peakHostUploadAllocationBytes =
-        std::max(stats.hostUploadAllocationBytes, m_peakHostUploadAllocationBytes.load(std::memory_order_relaxed));
+    for (const RHIGPUMemoryStats::CategoryStats& category : stats.categories)
+    {
+        stats.liveAllocations.logicalBytes               += category.logicalBytes;
+        stats.liveAllocations.deviceLocalAllocationBytes += category.deviceLocalAllocationBytes;
+        stats.liveAllocations.otherAllocationBytes       += category.otherAllocationBytes;
+        stats.liveAllocations.retiringDeviceLocalBytes   += category.retiringDeviceLocalBytes;
+        stats.liveAllocations.retiringOtherBytes         += category.retiringOtherBytes;
+        stats.liveAllocations.allocationCount            += category.allocationCount;
+        stats.liveAllocations.deviceLocalAllocationCount += category.deviceLocalAllocationCount;
+        stats.liveAllocations.otherAllocationCount       += category.otherAllocationCount;
+        stats.liveAllocations.retiringCount              += category.retiringCount;
+        stats.liveAllocations.logicalUnavailableCount    += category.logicalUnavailableCount;
+    }
 
     if (stats.available && m_memoryBudget)
     {
@@ -227,10 +312,11 @@ RHIGPUMemoryStats VulkanRHI::GetGPUMemoryStats() const
     return m_pMemoryAllocator != nullptr ? m_pMemoryAllocator->GetGPUMemoryStats() : RHIGPUMemoryStats{};
 }
 
-RHIError VulkanMemoryAllocator::AllocImage(const VkImageCreateInfo* pImageCI,
-                                           bool                     cpuReadable,
-                                           VkImage*                 pImage,
-                                           VulkanMemoryAllocation*  pAllocation)
+RHIError VulkanMemoryAllocator::AllocImage(const VkImageCreateInfo*       pImageCI,
+                                           bool                           cpuReadable,
+                                           VkImage*                       pImage,
+                                           VulkanMemoryAllocation*        pAllocation,
+                                           const VulkanMemoryAttribution& attribution)
 {
     // VMA's default pools sub-allocate small images and buffers from shared blocks.
     VmaAllocationCreateInfo vmaAllocationCI{};
@@ -251,13 +337,29 @@ RHIError VulkanMemoryAllocator::AllocImage(const VkImageCreateInfo* pImageCI,
     const VkResult result =
         vmaCreateImage(m_vmaAllocator, pImageCI, &vmaAllocationCI, pImage, &pAllocation->handle, &pAllocation->info);
 
+    const bool ready = result == VK_SUCCESS && *pImage != VK_NULL_HANDLE && pAllocation->handle != VK_NULL_HANDLE;
+
     RHIError error{};
 
-    if (result != VK_SUCCESS)
+    if (ready)
+    {
+        pAllocation->category             = SanitizeMemoryCategory(attribution.category);
+        pAllocation->logicalBytes         = attribution.logicalSizeAvailable ? attribution.logicalBytes : 0;
+        pAllocation->logicalSizeAvailable = attribution.logicalSizeAvailable;
+        pAllocation->deviceLocal          = IsDeviceLocalMemoryType(pAllocation->info.memoryType);
+        pAllocation->tracked              = true;
+        RecordAllocationStats(*pAllocation);
+    }
+    else
     {
         error = m_pRHI->ReportCreationFailure(result, "vmaCreateImage", __FILE__, __LINE__);
 
         ZEN_RHI_LOG_ERROR("Image allocation failed: {}", GetResultString(result));
+
+        if (*pImage != VK_NULL_HANDLE || pAllocation->handle != VK_NULL_HANDLE)
+        {
+            vmaDestroyImage(m_vmaAllocator, *pImage, pAllocation->handle);
+        }
 
         *pImage      = VK_NULL_HANDLE;
 
@@ -269,6 +371,7 @@ RHIError VulkanMemoryAllocator::AllocImage(const VkImageCreateInfo* pImageCI,
 
 void VulkanMemoryAllocator::FreeImage(VkImage image, const VulkanMemoryAllocation& memAlloc)
 {
+    ReleaseAllocationStats(memAlloc);
     vmaDestroyImage(m_vmaAllocator, image, memAlloc.handle);
 }
 
@@ -306,7 +409,8 @@ VmaAllocationCreateInfo MakeVmaBufferAllocation(RHIBufferAllocateType allocType,
 RHIError VulkanMemoryAllocator::AllocBuffer(const VkBufferCreateInfo* pBufferCI,
                                             RHIBufferAllocateType     allocType,
                                             VkBuffer*                 pBuffer,
-                                            VulkanMemoryAllocation*   pAllocation)
+                                            VulkanMemoryAllocation*   pAllocation,
+                                            RHIGPUMemoryCategory      category)
 {
     VmaAllocationCreateInfo vmaAllocationCI = MakeVmaBufferAllocation(allocType, m_memoryBudget);
 
@@ -333,10 +437,15 @@ RHIError VulkanMemoryAllocator::AllocBuffer(const VkBufferCreateInfo* pBufferCI,
     {
         pAllocation->hostUpload =
             allocType == RHIBufferAllocateType::eCPUWrite && (pBufferCI->usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0;
-        if (pAllocation->hostUpload)
-        {
-            AddMemory(m_liveHostUploadAllocationBytes, m_peakHostUploadAllocationBytes, pAllocation->info.size);
-        }
+        const RHIGPUMemoryCategory requestedCategory = SanitizeMemoryCategory(category);
+        pAllocation->category             = (requestedCategory == RHIGPUMemoryCategory::eOther && pAllocation->hostUpload)
+                                              ? RHIGPUMemoryCategory::eUpload
+                                              : requestedCategory;
+        pAllocation->logicalBytes         = pBufferCI->size;
+        pAllocation->logicalSizeAvailable = true;
+        pAllocation->deviceLocal          = IsDeviceLocalMemoryType(pAllocation->info.memoryType);
+        pAllocation->tracked              = true;
+        RecordAllocationStats(*pAllocation);
     }
     else
     {
@@ -359,10 +468,7 @@ RHIError VulkanMemoryAllocator::AllocBuffer(const VkBufferCreateInfo* pBufferCI,
 
 void VulkanMemoryAllocator::FreeBuffer(VkBuffer buffer, const VulkanMemoryAllocation& memAlloc)
 {
+    ReleaseAllocationStats(memAlloc);
     vmaDestroyBuffer(m_vmaAllocator, buffer, memAlloc.handle);
-    if (memAlloc.hostUpload)
-    {
-        m_liveHostUploadAllocationBytes.fetch_sub(memAlloc.info.size, std::memory_order_relaxed);
-    }
 }
 } // namespace zen

@@ -136,6 +136,38 @@ const char* ValidateTextureDescription(VulkanRHI& rhi, const RHITextureCreateInf
     }
     return error;
 }
+
+template <class Operation>
+VkImageCreateInfo WithImageCreateInfo(VulkanRHI& rhi, const RHITextureCreateInfo& createInfo, Operation&& operation)
+{
+    VkImageCreateInfo imageCI  = BuildImageCreateInfo(createInfo);
+    const bool        transfer = (imageCI.usage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) != 0;
+    AllocateWithQueueSharing(imageCI, rhi.GetDevice()->GetQueueSharing(transfer),
+                             [&imageCI, &operation] { operation(imageCI); });
+    // The queue family array is borrowed only within AllocateWithQueueSharing.
+    return imageCI;
+}
+
+uint64_t QueryImageAllocationSize(VulkanRHI& rhi, const VkImageCreateInfo& info)
+{
+    uint64_t       size   = 0;
+    VkImage        image  = VK_NULL_HANDLE;
+    const VkDevice device = rhi.GetVkDevice();
+    const VkResult result = vkCreateImage(device, &info, nullptr, &image);
+    if (result == VK_SUCCESS)
+    {
+        VkMemoryRequirements requirements{};
+        vkGetImageMemoryRequirements(device, image, &requirements);
+        size = requirements.size;
+        vkDestroyImage(device, image, nullptr);
+    }
+    else
+    {
+        rhi.CheckDeviceLoss(result, "vkCreateImage allocation size query");
+        ZEN_RHI_LOG_ERROR("Texture allocation size query failed: {}", GetResultString(result));
+    }
+    return size;
+}
 } // namespace
 
 RHISampler* VulkanRHI::CreateSampler(const RHISamplerCreateInfo& createInfo)
@@ -231,6 +263,17 @@ RHITexture* VulkanRHI::CreateTexture(const RHITextureCreateInfo& createInfo)
 {
     RHIWorkerTimer timer(RHIWorkerTime::eResource);
     return AreSubmissionsBlocked() ? nullptr : VulkanTexture::CreateObject(this, createInfo).GetValueOr(nullptr);
+}
+
+uint64_t VulkanRHI::GetTextureAllocationSize(const RHITextureCreateInfo& createInfo)
+{
+    uint64_t size = 0;
+    if (!AreSubmissionsBlocked() && ValidateTextureDescription(*this, createInfo) == nullptr)
+    {
+        WithImageCreateInfo(*this, createInfo,
+                            [this, &size](const VkImageCreateInfo& info) { size = QueryImageAllocationSize(*this, info); });
+    }
+    return size;
 }
 
 RHITextureView* VulkanRHI::CreateTextureView(RHITexture* pBaseTexture, const RHITextureViewCreateInfo& createInfo)
@@ -347,21 +390,24 @@ VkImageView VulkanTexture::GetVkImageView() const
 
 RHIError VulkanTexture::Init()
 {
-    VkImageCreateInfo imageCI = BuildImageCreateInfo(m_baseInfo);
-
-    const bool transfer       = (imageCI.usage & (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) != 0;
-
     // Replaced by the allocation result once the queue-sharing setup runs the allocation.
     RHIError error = MakeRHIError(RHIErrorCode::eBackendFailure, "Create texture", __FILE__, __LINE__);
 
-    AllocateWithQueueSharing(imageCI, m_pRHI->GetDevice()->GetQueueSharing(transfer), [this, &imageCI, &error] {
-        error = m_pRHI->GetMemoryAllocator()->AllocImage(&imageCI, m_baseInfo.cpuReadable, &m_vkImage, &m_memAlloc);
-    });
+    VulkanMemoryAttribution attribution{};
+    attribution.category = m_baseInfo.memoryCategory;
+    attribution.logicalSizeAvailable =
+        GetTextureLogicalByteSize(m_baseInfo.format, m_baseInfo.width, m_baseInfo.height, m_baseInfo.depth,
+                                  m_baseInfo.arrayLayers, m_baseInfo.mipmaps, m_baseInfo.samples, attribution.logicalBytes);
+
+    const VkImageCreateInfo created =
+        WithImageCreateInfo(*m_pRHI, m_baseInfo, [this, &attribution, &error](const VkImageCreateInfo& imageCI) {
+            error = m_pRHI->GetMemoryAllocator()->AllocImage(&imageCI, m_baseInfo.cpuReadable, &m_vkImage, &m_memAlloc,
+                                                             attribution);
+        });
 
     if (!error.IsFailure())
     {
-        m_vkImageCI = imageCI;
-
+        m_vkImageCI = created;
         if (!m_baseInfo.tag.empty())
         {
             m_pRHI->GetDevice()->SetObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(m_vkImage), m_baseInfo.tag);
@@ -369,7 +415,7 @@ RHIError VulkanTexture::Init()
 
         m_vkAspectFlags = ToVkAspectFlags(GetTextureFormatAspects(m_baseInfo.format));
 
-        if (ImageUsageAllowsViews(imageCI.usage))
+        if (ImageUsageAllowsViews(m_vkImageCI.usage))
         {
             RHITextureViewCreateInfo viewCI{};
 
@@ -410,11 +456,19 @@ RHIError VulkanTexture::Init()
     return error;
 }
 
+void VulkanTexture::MarkAllocationRetiring()
+{
+    if (m_pRHI != nullptr && m_pRHI->GetMemoryAllocator() != nullptr && m_memAlloc.tracked)
+    {
+        m_pRHI->GetMemoryAllocator()->MarkAllocationRetiring(m_memAlloc);
+    }
+}
+
 void VulkanTexture::Destroy()
 {
     DestroyOwnedViews();
 
-    if (m_vkImage != VK_NULL_HANDLE)
+    if (m_vkImage != VK_NULL_HANDLE || m_memAlloc.handle != VK_NULL_HANDLE)
     {
         m_pRHI->GetMemoryAllocator()->FreeImage(m_vkImage, m_memAlloc);
     }

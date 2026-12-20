@@ -425,6 +425,7 @@ TEST_F(VulkanCapabilityIntegrationTest, ReportsNativeComputeAndStorageLimits)
     EXPECT_EQ(deviceInfo.maxComputeWorkGroupInvocations, limits.maxComputeWorkGroupInvocations);
 
     EXPECT_EQ(deviceInfo.maxStorageBufferRange, limits.maxStorageBufferRange);
+    EXPECT_EQ(deviceInfo.maxImageDimension3D, limits.maxImageDimension3D);
 
     EXPECT_EQ(deviceInfo.supportFragmentStoresAndAtomics,
               session->rhi.GetDevice()->GetPhysicalDeviceFeatures().fragmentStoresAndAtomics != VK_FALSE);

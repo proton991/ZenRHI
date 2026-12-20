@@ -1444,6 +1444,11 @@ RHITexture* RHICommandListExecutor::CreateTexture(const RHITextureCreateInfo& in
     return InvokeOrDefault<RHITexture*>(m_runtime->thread, &DynamicRHI::CreateTexture, m_backend, std::cref(info));
 }
 
+uint64_t RHICommandListExecutor::GetTextureAllocationSize(const RHITextureCreateInfo& info)
+{
+    return InvokeOrDefault<uint64_t>(m_runtime->thread, &DynamicRHI::GetTextureAllocationSize, m_backend, std::cref(info));
+}
+
 RHITextureView* RHICommandListExecutor::CreateTextureView(RHITexture* texture, const RHITextureViewCreateInfo& info)
 {
     return InvokeOrDefault<RHITextureView*>(m_runtime->thread, &DynamicRHI::CreateTextureView, m_backend, texture,
